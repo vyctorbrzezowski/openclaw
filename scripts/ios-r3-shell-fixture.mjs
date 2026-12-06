@@ -148,15 +148,13 @@ export async function createR3ShellFixture(args) {
     if (params.cursor !== undefined) {
       const prior = cursors.get(params.cursor);
       if (prior?.key !== key || count - prior.count > 200) return { kind: "reset" };
-      const added = messages
-        .slice(prior.count)
-        .map((message) => ({
-          sessionKey: key,
-          sessionId: session.sessionId,
-          messageId: message.__openclaw.id,
-          messageSeq: message.__openclaw.seq,
-          message,
-        }));
+      const added = messages.slice(prior.count).map((message) => ({
+        sessionKey: key,
+        sessionId: session.sessionId,
+        messageId: message.__openclaw.id,
+        messageSeq: message.__openclaw.seq,
+        message,
+      }));
       return Buffer.byteLength(JSON.stringify(added)) > budget
         ? { kind: "reset" }
         : { kind: "delta", deltaCursor: tail.cursor, messages: added };
