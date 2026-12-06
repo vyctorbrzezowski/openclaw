@@ -6,6 +6,7 @@ public enum GatewayPayloadDecoding {
     @concurrent
     public static func decode<T: Decodable & Sendable>(_ type: T.Type, from data: Data) async throws -> T {
         try Task.checkCancellation()
+        R3Perf.count("GatewayPayloadDecode")
         let value = try JSONDecoder().decode(type, from: data)
         try Task.checkCancellation()
         return value
@@ -19,6 +20,7 @@ public enum GatewayPayloadDecoding {
         // This JSON goes straight to the decoder. Keep slashes in large inline images unescaped.
         encoder.outputFormatting = .withoutEscapingSlashes
         let data = try encoder.encode(payload)
+        R3Perf.count("GatewayPayloadDecode")
         return try JSONDecoder().decode(T.self, from: data)
     }
 }
