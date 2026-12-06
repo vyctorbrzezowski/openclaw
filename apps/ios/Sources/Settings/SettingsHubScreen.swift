@@ -50,7 +50,7 @@ struct SettingsHubScreen: View {
 
     private var root: some View {
         List {
-            if let slot = self.accountSlot {
+            if let slot = IOSR3BodyRead.evaluate({ self.accountSlot }) {
                 Section { SettingsAccountHeader(profile: slot.profile, reservesDetail: slot.reservesDetail) }
             }
 
@@ -73,7 +73,7 @@ struct SettingsHubScreen: View {
             }
 
             Section {
-                NativePersonalSettingsRow(agentID: self.agentID, agentName: self.appModel.chatAgentName)
+                NativePersonalSettingsRow(agentID: self.agentID, agentName: IOSR3BodyRead.evaluate { self.appModel.chatAgentName })
                 self.link("Chat", icon: "bubble.left", route: .chatPreferences)
                 self.link("Coding", icon: "chevron.left.forwardslash.chevron.right", route: .coding)
                 self.link("Sidebar", icon: "sidebar.left", route: .sidebarPages)
@@ -188,7 +188,7 @@ struct SettingsHubScreen: View {
         // When connected, a missing viewer is not evidence that the last signed-in user is still here.
         guard !request.isConnected || request.profileID != nil else { return nil }
         let profile: SettingsAccount.Profile? = self.appModel.sidebarCredentialBinding.flatMap { binding in
-            try? self.appModel.makeChatOfflineStore()?.settingsProfile(binding: binding, profileID: request.profileID)
+            try? self.appModel.makeChatOfflineStore(site: 9)?.settingsProfile(binding: binding, profileID: request.profileID)
         }
         self.appModel.settingsAccountDiskMemo = SettingsAccount(request: request, profile: profile)
         return profile
@@ -212,7 +212,7 @@ struct SettingsHubScreen: View {
             profile?.avatar = known?.avatar
         }
         let binding = self.appModel.sidebarCredentialBinding
-        let store = self.appModel.makeChatOfflineStore()
+        let store = self.appModel.makeChatOfflineStore(site: 10)
         self.appModel.liveSettingsAccount = SettingsAccount(request: request, profile: profile)
         SettingsAccount.remember(answer, gatewayID: request.gatewayID)
         if let binding, profile != known || profile == nil {
@@ -346,7 +346,7 @@ struct SettingsHubScreen: View {
             NativeToolSettingsScreen(
                 kind: route == .skills ? .skills : .plugins,
                 agentID: self.agentID,
-                agentName: self.appModel.chatAgentName,
+                agentName: IOSR3BodyRead.evaluate { self.appModel.chatAgentName },
                 gatewayName: self.appModel.gatewayServerName,
                 initialQuery: self.toolQuery,
                 onTrySkill: self.onTrySkill)

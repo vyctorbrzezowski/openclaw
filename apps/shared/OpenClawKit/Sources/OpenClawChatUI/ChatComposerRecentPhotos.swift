@@ -1,8 +1,16 @@
 #if os(iOS)
+import OpenClawKit
 import Photos
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+
+/// Count service/manager operations on the calling thread, not the queue that later delivers a result.
+private nonisolated func countAddPhotoKitCall() {
+    guard R3Perf.enabled else { return }
+    R3Perf.count("add.photoKit.call")
+    if Thread.isMainThread { R3Perf.count("add.photoKit.main") }
+}
 
 /// The newest photos and videos in the library for the "+" sheet's photo row. Nothing is read before the person has
 /// allowed
@@ -35,6 +43,7 @@ final class ChatRecentPhotosLibrary {
 
     /// The system prompt. Read and write is the only level that lets an app read photos; nothing is written.
     func requestAccess() {
+        countAddPhotoKitCall()
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { @Sendable _ in
             Task { @MainActor in self.refreshID += 1 }
         }
@@ -43,7 +52,10 @@ final class ChatRecentPhotosLibrary {
     /// The system's own sheet for changing which photos a limited grant covers.
     func chooseMorePhotos() {
         guard let presenter = Self.topViewController() else { return }
-        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: presenter) { @Sendable _ in
+        countAddPhotoKitCall()
+        let library = PHPhotoLibrary.shared()
+        countAddPhotoKitCall()
+        library.presentLimitedLibraryPicker(from: presenter) { @Sendable _ in
             Task { @MainActor in self.refreshID += 1 }
         }
     }
@@ -59,14 +71,17 @@ final class ChatRecentPhotosLibrary {
         options.predicate = NSPredicate(
             format: "mediaType IN %@",
             [PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue])
+        countAddPhotoKitCall()
         let result = PHAsset.fetchAssets(with: options)
         var assets: [PHAsset] = []
+        countAddPhotoKitCall()
         result.enumerateObjects { asset, _, _ in assets.append(asset) }
         return (access, assets)
     }
 
     private nonisolated static func currentAccess() -> Access {
-        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
+        countAddPhotoKitCall()
+        return switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
         case .notDetermined: .notDetermined
         case .authorized: .full
         case .limited: .limited
@@ -97,6 +112,7 @@ struct OpenClawRecentPhotoPick {
 
     func load(owner: OpenClawChatAttachmentCaptureOwner) async {
         if self.asset.mediaType == .video {
+            countAddPhotoKitCall()
             let resources = PHAssetResource.assetResources(for: self.asset)
             // Prefer the current (edited) movie. Live Photos remain ordinary photos in this row.
             guard let resource = resources.first(where: { $0.type == .fullSizeVideo })
@@ -113,7 +129,10 @@ struct OpenClawRecentPhotoPick {
             let options = PHAssetResourceRequestOptions()
             options.isNetworkAccessAllowed = true
             do {
-                try await PHAssetResourceManager.default().writeData(for: resource, toFile: url, options: options)
+                countAddPhotoKitCall()
+                let manager = PHAssetResourceManager.default()
+                countAddPhotoKitCall()
+                try await manager.writeData(for: resource, toFile: url, options: options)
                 await owner.viewModel.addVideoAttachment(
                     url: url,
                     fileName: name,
@@ -134,7 +153,10 @@ struct OpenClawRecentPhotoPick {
             let done: Handler = { data, typeIdentifier, _, _ in
                 continuation.resume(returning: (data, typeIdentifier))
             }
-            PHImageManager.default().requestImageDataAndOrientation(
+            countAddPhotoKitCall()
+            let manager = PHImageManager.default()
+            countAddPhotoKitCall()
+            manager.requestImageDataAndOrientation(
                 for: self.asset,
                 options: options,
                 resultHandler: done)
@@ -237,12 +259,14 @@ struct ChatRecentPhotoThumbnail: View {
 
     @concurrent
     private nonisolated static func images(for asset: PHAsset, pixels: CGFloat) async -> AsyncStream<UIImage> {
+        countAddPhotoKitCall()
         let manager = PHImageManager.default()
         let options = PHImageRequestOptions()
         options.deliveryMode = .opportunistic
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = true
         return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            countAddPhotoKitCall()
             let request = manager.requestImage(
                 for: asset,
                 targetSize: CGSize(width: pixels, height: pixels),
@@ -257,7 +281,10 @@ struct ChatRecentPhotoThumbnail: View {
                 }
             }
             continuation.onTermination = { @Sendable reason in
-                if case .cancelled = reason { manager.cancelImageRequest(request) }
+                if case .cancelled = reason {
+                    countAddPhotoKitCall()
+                    manager.cancelImageRequest(request)
+                }
             }
         }
     }

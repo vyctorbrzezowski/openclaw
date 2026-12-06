@@ -921,7 +921,16 @@ final class NodeAppModel {
 
     /// Gateway-scoped facade over the installation-wide cache and client-state
     /// databases. Nil for fixture/unpaired transports: no cache and no outbox.
-    func makeChatOfflineStore() -> OpenClawChatSQLiteTranscriptCache? {
+    func makeChatOfflineStore(site: Int = 0) -> OpenClawChatSQLiteTranscriptCache? {
+        let span = R3Perf.begin("db.factory")
+        if span != 0 {
+            R3Perf.count("db.factory.calls")
+            if IOSR3BodyRead.active { R3Perf.count("db.factory.bodyCalls") }
+            R3Perf.event("db.factory.site", span, value: site)
+            R3Perf.event("db.factory.inBody", span, value: IOSR3BodyRead.active ? 1 : 0)
+            R3Perf.event("db.factory.isMain", span, value: Thread.isMainThread ? 1 : 0)
+        }
+        defer { R3Perf.end("db.factory", span) }
         guard let gatewayID = self.chatTranscriptCacheGatewayID,
               let gatewayKey = GatewayStableIdentifier.key(gatewayID),
               !self.quarantinedChatOfflineGatewayIDs.contains(gatewayKey)
@@ -954,7 +963,7 @@ final class NodeAppModel {
     func restoreChatSessionRoutingIdentityIfNeeded() async {
         guard !self.isLocalGatewayFixtureEnabled,
               self.chatSessionRoutingContract == nil,
-              let store = self.makeChatOfflineStore()
+              let store = self.makeChatOfflineStore(site: 1)
         else { return }
         let identity = await store.loadSessionRoutingIdentity()
         #if DEBUG
@@ -979,7 +988,7 @@ final class NodeAppModel {
         agentID: String?) async -> [OpenClawChatSessionEntry]
     {
         guard GatewayStableIdentifier.matches(self.chatTranscriptCacheGatewayID, gatewayID),
-              let cache = self.makeChatOfflineStore(),
+              let cache = self.makeChatOfflineStore(site: 2),
               GatewayStableIdentifier.matches(cache.gatewayID, gatewayID)
         else { return [] }
         let confirmed = await self.loadConfirmedSidebar()
@@ -1006,7 +1015,7 @@ final class NodeAppModel {
     {
         guard GatewayStableIdentifier.matches(self.chatTranscriptCacheGatewayID, gatewayID),
               self.chatDeliveryAgentId == agentID,
-              let cache = self.makeChatOfflineStore(),
+              let cache = self.makeChatOfflineStore(site: 3),
               GatewayStableIdentifier.matches(cache.gatewayID, gatewayID)
         else { return }
         await cache.storeSessions(sessions, agentID: agentID)
@@ -1191,7 +1200,8 @@ final class NodeAppModel {
             return try OpenClawClientDatabases(
                 directoryURL: directoryURL,
                 legacyDirectoryURLs: legacyDirectories,
-                registeredGatewayIDs: GatewaySettingsStore.loadGatewayRegistry().entries.map(\.stableID))
+                registeredGatewayIDs: GatewaySettingsStore.loadGatewayRegistry().entries.map(\.stableID),
+                r3CalledFromBody: IOSR3BodyRead.active)
         } catch {
             clientDatabaseLogger.error(
                 "client databases unavailable: \(error.localizedDescription, privacy: .public)")
@@ -1897,7 +1907,7 @@ final class NodeAppModel {
     private func refreshAgentsFromGateway(shouldApply: () -> Bool = { true }) async {
         do {
             guard let sourceGatewayID = self.chatTranscriptCacheGatewayID,
-                  let sourceStore = self.makeChatOfflineStore(),
+                  let sourceStore = self.makeChatOfflineStore(site: 4),
                   GatewayStableIdentifier.matches(sourceStore.gatewayID, sourceGatewayID),
                   let sourceRoute = await operatorGateway.currentRoute(ifGatewayID: sourceGatewayID)
             else { return }
@@ -5505,7 +5515,9 @@ extension NodeAppModel {
         format.scale = 1
         let scale = max(side / max(image.size.width, 1), side / max(image.size.height, 1))
         let drawn = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        AgentIdentityPresentation.countOnMain("avatar.encode.main")
         return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).pngData { _ in
+            AgentIdentityPresentation.countOnMain("avatar.resize.main")
             image.draw(in: CGRect(
                 x: (side - drawn.width) / 2,
                 y: (side - drawn.height) / 2,
@@ -5521,7 +5533,7 @@ extension NodeAppModel {
         return ShareAgentContact(
             sessionKey: SessionKey.makeAgentSessionKey(agentId: id, baseKey: self.mainSessionBaseKey),
             name: self.chatAgentDisplayName(for: id),
-            avatar: self.agentAvatarImage(for: id)?.pngData())
+            avatar: self.agentAvatarImage(for: id).flatMap(AgentIdentityPresentation.pngData))
     }
 
     func updateShareRelayRouteIfConfigured() {

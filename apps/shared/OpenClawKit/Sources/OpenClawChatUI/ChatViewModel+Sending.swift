@@ -96,14 +96,27 @@ extension OpenClawChatViewModel {
 
     @discardableResult
     public func send(queueMode: OpenClawChatQueueMode? = nil) -> Task<Void, Never>? {
-        guard !self.usesWebConversation else { return nil }
+        self.send(queueMode: queueMode, r3Tap: R3Perf.begin("08.sendToFrame"))
+    }
+
+    @discardableResult
+    func send(queueMode: OpenClawChatQueueMode?, r3Tap tap: UInt64) -> Task<Void, Never>? {
+        guard !self.usesWebConversation else {
+            if tap != 0 { R3Perf.event("08.notAdmitted", tap) }
+            R3Perf.end("08.sendToFrame", tap)
+            return nil
+        }
         // Reserve the accepted draft before scheduling work so initial route
         // hydration cannot retire its owner before asynchronous validation starts.
-        guard let draft = captureSendDraft(queueMode: queueMode) else { return nil }
+        guard let draft = captureSendDraft(queueMode: queueMode) else {
+            if tap != 0 { R3Perf.event("08.notAdmitted", tap) }
+            R3Perf.end("08.sendToFrame", tap)
+            return nil
+        }
         isSubmittingDraft = true
         isSendingAttachmentDraft = !draft.attachments.isEmpty || !draft.preparationIDs.isEmpty
         self.statusStrip.didSend()
-        self.showOptimisticSend(draft)
+        self.showOptimisticSend(draft, tap: tap)
         let task = Task { await self.performSend(draft) }
         self.composerDraftSync.send = task
         return task
@@ -385,8 +398,12 @@ extension OpenClawChatViewModel {
 
     /// Shows the message in the transcript at the tap and empties the composer for the next one. The stored
     /// draft keeps the text and attachments until the send consumes them, so a crash meanwhile loses nothing.
-    private func showOptimisticSend(_ draft: SendDraft) {
-        guard let messageID = draft.optimisticMessageID else { return }
+    private func showOptimisticSend(_ draft: SendDraft, tap: UInt64) {
+        guard let messageID = draft.optimisticMessageID else {
+            if tap != 0 { R3Perf.event("08.localCommand", tap) }
+            R3Perf.end("08.sendToFrame", tap)
+            return
+        }
         self.flushComposerDraftText()
         // Not an edit: the stored draft and its revision stay as they are until the send settles.
         self.isApplyingRecalledInput = true
@@ -415,6 +432,8 @@ extension OpenClawChatViewModel {
             timestamp: Date().timeIntervalSince1970 * 1000,
             idempotencyKey: Self.outboxUserIdempotencyKey(draft.sendID)))
         self.localSendRevision &+= 1
+        R3Perf.count("send.bubble.commit")
+        R3Perf.presented("08.sendToFrame", tap)
     }
 
     private func optimisticContent(_ draft: SendDraft) -> [OpenClawChatMessageContent] {

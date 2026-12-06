@@ -1462,7 +1462,14 @@ struct ChatStreamingAssistantText {
     let includesThinking: Bool
     let segments: [AssistantTextSegment]
 
-    init(sourceText: String, includesThinking: Bool) {
+    let batchID: UInt64
+
+    init(sourceText: String, includesThinking: Bool, batchID: UInt64 = 0) {
+        self.batchID = batchID
+        let span = batchID == 0 ? 0 : R3Perf.begin("06.text.main")
+        if span != 0 { R3Perf.event("06.batch", span, value: Int(truncatingIfNeeded: batchID)) }
+        defer { R3Perf.end("06.text.main", span) }
+        R3Perf.count("stream.text.prepare")
         self.sourceText = sourceText
         self.includesThinking = includesThinking
         self.segments = AssistantTextParser.segments(from: sourceText, includeThinking: includesThinking)
@@ -1471,6 +1478,7 @@ struct ChatStreamingAssistantText {
     /// Item source is already inside a parsed assistant segment; do not interpret
     /// assistant tags again or discard its inherited reasoning typography.
     init(markdown: String, kind: AssistantTextSegment.Kind) {
+        self.batchID = 0
         self.sourceText = markdown
         self.includesThinking = kind == .thinking
         self.segments = [AssistantTextSegment(id: 0, kind: kind, text: markdown)]
@@ -1714,6 +1722,10 @@ struct ChatStreamingAssistantTextBody: View {
         let includesThinking: Bool
 
         init(text: ChatStreamingAssistantText, preparation: MarkdownPreparation?) {
+            let span = text.batchID == 0 ? 0 : R3Perf.begin("06.markdown.main")
+            if span != 0 { R3Perf.event("06.batch", span, value: Int(truncatingIfNeeded: text.batchID)) }
+            defer { R3Perf.end("06.markdown.main", span) }
+            R3Perf.count("stream.markdown.prepare")
             preparation?.resize(to: text.segments.count)
             var segments: [Segment] = []
             segments.reserveCapacity(text.segments.count)

@@ -39,5 +39,7 @@ extension OpenClawChatViewModel {
         guard let pending = self.streamPacing.pending else { return }
         self.streamPacing.pending = nil
         self.applyStreamingAssistantDisplay(pending)
+        // A coalesced suffix can revert to the already-visible words; no frame was published.
+        self.r3DiscardStreamBatch()
     }
 }

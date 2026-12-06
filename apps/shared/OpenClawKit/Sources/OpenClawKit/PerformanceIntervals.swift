@@ -80,13 +80,30 @@ public enum R3Perf {
         let id = self.signposter.makeSignpostID()
         _ = self.signposter.beginInterval(name, id: id)
         self.recorder?.record("begin", name, id.rawValue, 0, at: self.now)
+        self.recordDeviceThermal(for: name, edge: "sample.thermalStart", id: id.rawValue, capture: self.recorder)
         return id.rawValue
     }
 
     public static func end(_ name: StaticString, _ id: UInt64) {
         guard id != 0 else { return }
         self.recorder?.record("end", name, id, 0, at: self.now)
+        self.recordDeviceThermal(for: name, edge: "sample.thermalEnd", id: id, capture: self.recorder)
         self.signposter.endInterval(name, .beginState(id: OSSignpostID(id)))
+    }
+
+    // Endpoint controls only, not per row or Markdown block. The display callback carries the
+    // originating recorder because UIKit invokes it outside the initiating task.
+    private static func recordDeviceThermal(for name: StaticString, edge: StaticString, id: UInt64, capture: Capture?) {
+        #if os(iOS) && !targetEnvironment(simulator)
+        switch name.description {
+        case "launch.firstFrame", "resume.firstFrame", "01c.commitToFrame", "03.selectToFrame", "drawer.firstRow",
+             "05.eventToFrame", "08.sendToFrame", "09.addOpenToFrame", "09.addDestinationToFrame", "09.addCloseToFocus":
+            let code = ProcessInfo.processInfo.thermalState.rawValue
+            capture?.record("event", edge, id, code, at: self.now)
+            self.signposter.emitEvent(edge, id: OSSignpostID(id), "state=\(code, privacy: .public)")
+        default: break
+        }
+        #endif
     }
 
     /// The end callback is *not* pixel time. Record the first link's estimated next presentation
@@ -133,6 +150,7 @@ public enum R3Perf {
             let targetUs = Int64((target * 1_000_000).rounded())
             let periodUs = Int((period * 1_000_000).rounded())
             self.capture?.record("frame", self.name, self.id, periodUs, at: target)
+            R3Perf.recordDeviceThermal(for: self.name, edge: "sample.thermalEnd", id: self.id, capture: self.capture)
             R3Perf.signposter.endInterval(self.name, .beginState(id: OSSignpostID(self.id)),
                                           "targetUs=\(targetUs, privacy: .public) periodUs=\(periodUs, privacy: .public)")
         }

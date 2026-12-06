@@ -136,13 +136,13 @@ extension OpenClawChatViewModel {
 
     /// The CLI streams one cumulative assistant item across tool calls. Only its unsealed
     /// suffix belongs in the trailing bubble; a terminal replacement starts its own text.
-    func updateCLIAssistantText(_ text: String, runID: String) {
+    func updateCLIAssistantText(_ text: String, runID: String, batchID: UInt64 = 0) {
         let prior = self.cliAssistantStream
         let prefix = prior?.runID == runID ? prior?.sealedPrefix ?? "" : ""
         let sealed = text.hasPrefix(prefix) ? prefix : ""
         self.cliAssistantStream = (runID, text, sealed)
         let suffix = sealed.isEmpty ? text : String(text.dropFirst(sealed.count).drop(while: { $0.isNewline }))
-        self.updateStreamingAssistantText(suffix.isEmpty ? nil : suffix, runID: runID)
+        self.updateStreamingAssistantText(suffix.isEmpty ? nil : suffix, runID: runID, batchID: batchID)
     }
 
     func sealCLIAssistantText(before tool: OpenClawChatPendingToolCall) {

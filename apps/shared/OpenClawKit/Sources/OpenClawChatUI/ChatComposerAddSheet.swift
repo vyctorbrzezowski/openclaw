@@ -1,4 +1,5 @@
 #if os(iOS)
+import OpenClawKit
 import Photos
 import SwiftUI
 import UIKit
@@ -23,7 +24,13 @@ extension OpenClawChatComposer {
         }
         self.addSheetFollowUp = nil
         self.addSheetReturnsFocus = false
+        self.recordAddFocusRequest()
         self.focusDraft()
+    }
+
+    func recordAddFocusRequest() {
+        R3Perf.count("add.focus.request")
+        self.r3AddTrace?.requestedFocus(canFocus: self.isComposerEnabled && self.interactionEnabled)
     }
 
     /// Runs once the "+" sheet is gone, however it closed: the picker it asked for opens, or the keyboard comes back.
@@ -39,7 +46,7 @@ extension OpenClawChatComposer {
             self.fileImporterPresentation.wrappedValue = true
         case .focusDraft, nil:
             // A choice that focuses the draft took the keyboard when it closed the sheet.
-            self.returnFocusAfterAddSheet()
+            self.returnFocusAfterAddSheet(fromAddClose: true)
         }
     }
 }
@@ -66,6 +73,8 @@ struct ChatPickerAttachmentFocus: ViewModifier {
 struct ChatComposerAddSheet: View {
     @Bindable var viewModel: OpenClawChatViewModel
     let isAttachmentInputEnabled: Bool
+    let r3Trace: ChatComposerAddTrace?
+    let onCloseButton: () -> Void
     let onAttachPhotos: ([PHAsset]) -> Void
     let onClose: (ChatComposerAddFollowUp?) -> Void
 
@@ -96,6 +105,7 @@ struct ChatComposerAddSheet: View {
     }
 
     var body: some View {
+        let _ = R3Perf.count("add.catalogFacts.body")
         let live = ChatComposerCapabilityFacts(self.viewModel)
         let busy = live.busy
         let caps = ChatComposerCapabilityDisplay(
@@ -142,6 +152,7 @@ struct ChatComposerAddSheet: View {
                             NavigationLink(value: Route.skills) {
                                 self.rowLabel("Use a skill", systemImage: "line.diagonal")
                             }
+                            .r3AddLinkTap(.skills, trace: self.r3Trace)
                             .accessibilityIdentifier("chat-composer-add-skills")
                         }
                         if showsConnectors {
@@ -155,6 +166,7 @@ struct ChatComposerAddSheet: View {
                                     self.rowLabel("Connectors", systemImage: "powerplug")
                                 }
                             }
+                            .r3AddLinkTap(.connectors, trace: self.r3Trace)
                             .accessibilityIdentifier("chat-composer-add-connectors")
                         }
                     }
@@ -184,6 +196,7 @@ struct ChatComposerAddSheet: View {
                         NavigationLink(value: Route.branches) {
                             self.rowLabel("Branches", systemImage: "arrow.triangle.branch")
                         }
+                        .r3AddLinkTap(.branches, trace: self.r3Trace)
                         .accessibilityIdentifier("chat-composer-add-branches")
                     }
                 }
@@ -238,33 +251,39 @@ struct ChatComposerAddSheet: View {
                     }
                 }
                 if Self.showsCloseButton(for: self.path) {
-                    OpenClawSheetCloseItem(identifier: "chat-composer-add-close") { self.onClose(nil) }
+                    OpenClawSheetCloseItem(identifier: "chat-composer-add-close", action: self.onCloseButton)
                 }
             }
             .navigationDestination(for: Route.self) { route in
-                switch route {
-                case .skills:
-                    ChatComposerSkillsPage(
-                        viewModel: self.viewModel,
-                        caps: caps,
-                        onSwitches: { self.path.append(.skillSwitches) },
-                        onSearch: { self.detent = .large },
-                        onUsed: { self.onClose(.focusDraft) })
-                case .skillSwitches:
-                    ChatComposerSkillSwitchesPage(
-                        viewModel: self.viewModel,
-                        caps: caps,
-                        onSearch: { self.detent = .large })
-                case .connectors:
-                    ChatComposerConnectorsPage(viewModel: self.viewModel, caps: caps)
-                case let .connector(name):
-                    ChatComposerConnectorPage(
-                        viewModel: self.viewModel,
-                        caps: caps,
-                        name: name)
-                case .branches:
-                    ChatComposerBranchesPage(viewModel: self.viewModel, onClose: { self.onClose(nil) })
+                Group {
+                    switch route {
+                    case .skills:
+                        ChatComposerSkillsPage(
+                            viewModel: self.viewModel,
+                            caps: caps,
+                            onSwitches: {
+                                self.r3Trace?.tapped(.skillSwitches)
+                                self.path.append(.skillSwitches)
+                            },
+                            onSearch: { self.detent = .large },
+                            onUsed: { self.onClose(.focusDraft) })
+                    case .skillSwitches:
+                        ChatComposerSkillSwitchesPage(
+                            viewModel: self.viewModel,
+                            caps: caps,
+                            onSearch: { self.detent = .large })
+                    case .connectors:
+                        ChatComposerConnectorsPage(viewModel: self.viewModel, caps: caps, r3Trace: self.r3Trace)
+                    case let .connector(name):
+                        ChatComposerConnectorPage(
+                            viewModel: self.viewModel,
+                            caps: caps,
+                            name: name)
+                    case .branches:
+                        ChatComposerBranchesPage(viewModel: self.viewModel, onClose: { self.onClose(nil) })
+                    }
                 }
+                .onAppear { self.r3Trace?.destinationAppeared(route) }
             }
         }
         .openClawSheetHeaderEdge()
@@ -282,6 +301,7 @@ struct ChatComposerAddSheet: View {
             await self.viewModel.loadComposerCapabilities(force: self.viewModel.composerCapabilityErrorMessage != nil)
         }
         .onAppear {
+            self.r3Trace?.sheetAppeared()
             self.viewModel.loadSlashCommandsIfNeeded()
             // Its pages' footers show a failed change; the toast doesn't repeat it.
             self.viewModel.statusStrip.surfaceDidOpen(OpenClawChatViewModel.addSheetSurface)
@@ -727,6 +747,7 @@ private struct ChatComposerSkillsPage: View {
         let blocked = !self.viewModel.composerAttachments.isEmpty ||
             !self.viewModel.composerPreparingAttachments.isEmpty
         let query = self.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let _ = R3Perf.count("add.destinationProjection.body")
         let skills = catalog.skills.filter { $0.isUsable && $0.matches(query) }
         List {
             Section {
@@ -875,6 +896,7 @@ private struct ChatComposerSkillSwitchesPage: View {
     var body: some View {
         let catalog = self.caps.facts.catalog
         let query = self.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let _ = R3Perf.count("add.destinationProjection.body")
         let skills = catalog.skills.filter { $0.isUsable && $0.matches(query) }
         List {
             Section {
@@ -932,6 +954,7 @@ private struct ChatComposerSkillSwitchesPage: View {
 private struct ChatComposerConnectorsPage: View {
     @Bindable var viewModel: OpenClawChatViewModel
     let caps: ChatComposerCapabilityDisplay
+    let r3Trace: ChatComposerAddTrace?
 
     var body: some View {
         let catalog = self.caps.facts.catalog
@@ -947,6 +970,7 @@ private struct ChatComposerConnectorsPage: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(catalog.connectors) { connector in
+                        let _ = R3Perf.count("add.destinationProjection.body")
                         let isOn = self.caps.isOn(ChatComposerCapabilityFacts.connector(connector.name))
                         NavigationLink(value: ChatComposerAddSheet.Route.connector(connector.name)) {
                             LabeledContent {
@@ -956,6 +980,7 @@ private struct ChatComposerConnectorsPage: View {
                                 Text(verbatim: connector.title).font(OpenClawChatTypography.settingsBody)
                             }
                         }
+                        .r3AddLinkTap(.connector(connector.name), trace: self.r3Trace)
                         .accessibilityIdentifier("chat-composer-connector-\(connector.name)")
                     }
                 }
@@ -979,6 +1004,7 @@ private struct ChatComposerConnectorPage: View {
 
     var body: some View {
         let catalog = self.caps.facts.catalog
+        let _ = R3Perf.count("add.destinationProjection.body")
         let connector = catalog.connectors.first { $0.name == self.name }
         let canChange = catalog.toolOverrideMutationAvailable && !self.viewModel.composerCapabilityMutationDisabled
         List {

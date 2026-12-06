@@ -384,6 +384,7 @@ extension ChatTranscriptPresentation.HistorySource {
 
     @MainActor
     func prepare(messages subset: [OpenClawChatMessage]? = nil) -> ChatTranscriptPresentation.PreparedHistory {
+        R3Perf.count("transcript.prepare")
         let messages = subset ?? self.messages
         #if os(iOS)
         let messagesWithTools = self.calls.isEmpty ? messages : ChatAssistantRunGroup.orderedParts(
@@ -427,6 +428,8 @@ extension ChatTranscriptPresentation.Inputs {
         _ prepared: ChatTranscriptPresentation.PreparedHistory,
         state override: ChatTranscriptPresentation.PresentationState? = nil) -> ChatTranscriptPresentation
     {
+        R3Perf.count("transcript.project")
+        R3Perf.count("transcript.project.rows", by: prepared.rows.count)
         let state = override ?? self.state
         var rows = prepared.rows
         func isMessageVisible(_ message: OpenClawChatMessage) -> Bool {

@@ -1,6 +1,32 @@
 import OpenClawChatUI
+import OpenClawKit
 import OpenClawProtocol
 import SwiftUI
+
+extension EnvironmentValues {
+    @Entry var r3DrawerOpening: UInt64 = 0
+}
+
+private struct R3DrawerRowPresentation: ViewModifier {
+    @Environment(\.r3DrawerOpening) private var opening
+    @State private var inViewport = false
+    let report: (UInt64) -> Void
+
+    func body(content: Content) -> some View {
+        if R3Perf.enabled {
+            content
+                .onScrollVisibilityChange(threshold: 0.01) { visible in
+                    self.inViewport = visible
+                    if visible { self.report(self.opening) }
+                }
+                .onChange(of: self.opening) { _, opening in
+                    if self.inViewport { self.report(opening) }
+                }
+        } else {
+            content
+        }
+    }
+}
 
 struct RootSidebar: View {
     @Environment(NodeAppModel.self) private var appModel
@@ -23,6 +49,9 @@ struct RootSidebar: View {
     let openPagesEditor: () -> Void
     let openSearch: () -> Void
     var drawerFooterBottomInset: CGFloat = 0
+    var r3RowVisible: (UInt64) -> Void = { _ in }
+
+    static let rowLeadingInset: CGFloat = 10
 
     var body: some View {
         let categories = self.sessionCategories
@@ -39,7 +68,7 @@ struct RootSidebar: View {
                 self.sessionArea(rowPass: rowPass)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, Self.rowLeadingInset)
             .padding(.vertical, 10)
             .modifier(RootSidebarAnchoredContent(anchor: self.scrollAnchor))
         }
@@ -94,7 +123,7 @@ struct RootSidebar: View {
     }
 
     private var selectableAgents: [AgentSummary] {
-        self.appModel.displayAgents
+        IOSR3BodyRead.evaluate { self.appModel.displayAgents }
     }
 
     private var selectedAgent: AgentSummary? {
@@ -150,7 +179,7 @@ struct RootSidebar: View {
         }
         // A cold start draws the sidebar before the routing identity restores the default agent.
         return self.appModel.gatewayDefaultAgentId?.trimmingCharacters(in: .whitespacesAndNewlines)
-            ?? self.appModel.cachedAgentIdentities.defaultAgentID ?? ""
+            ?? (IOSR3BodyRead.evaluate { self.appModel.cachedAgentIdentities.defaultAgentID }) ?? ""
     }
 
     private func sessionArea(rowPass: SessionRowPass) -> some View {
@@ -571,6 +600,7 @@ struct RootSidebar: View {
             }
             .padding(.leading, CGFloat(depth) * Self.familyIndent)
             .modifier(RootSidebarAnchoredRow(id: node.id, anchor: self.scrollAnchor))
+            .modifier(R3DrawerRowPresentation(report: self.r3RowVisible))
         case let .showMore(parentID, depth, _, nextLimit):
             SessionFamilyShowMoreButton(
                 leading: CGFloat(depth) * Self.familyIndent + 10)
@@ -776,7 +806,7 @@ private struct RootSidebarAgentIdentity: View {
 
     var body: some View {
         let selectedAgent = self.selectedAgent
-        let agents = self.appModel.displayAgents
+        let agents = IOSR3BodyRead.evaluate { self.appModel.displayAgents }
         if agents.count > 1 {
             Menu {
                 Picker(selection: Binding(
@@ -833,7 +863,7 @@ private struct RootSidebarAgentIdentity: View {
 
     private func agentAvatarBadge(_ agent: AgentSummary, size: CGFloat) -> some View {
         ZStack {
-            if let image = self.appModel.agentAvatarImage(for: agent.id) {
+            if let image = IOSR3BodyRead.evaluate({ self.appModel.agentAvatarImage(for: agent.id) }) {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -842,7 +872,7 @@ private struct RootSidebarAgentIdentity: View {
                     .fill(OpenClawSidebarPalette.elevated)
                     .overlay(Circle().strokeBorder(OpenClawSidebarPalette.hairline, lineWidth: 1))
                 // Initials only once the portrait is known to be missing, so they never flash before it.
-                if self.appModel.knowsAgentAvatar(for: agent.id) {
+                if IOSR3BodyRead.evaluate({ self.appModel.knowsAgentAvatar(for: agent.id) }) {
                     Text(verbatim: AgentIdentityPresentation.badge(
                         avatarText: agent.identity?["emoji"]?.value as? String,
                         displayName: AgentIdentityPresentation.displayName(for: agent)))

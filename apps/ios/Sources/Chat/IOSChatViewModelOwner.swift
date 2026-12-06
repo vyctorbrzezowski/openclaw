@@ -101,7 +101,7 @@ final class IOSChatViewModelOwner {
         self.routingContract = routingContract
         self.controlUIInputs = controlUIInputs
         self.capturePresentationIdentity(appModel: appModel)
-        let offlineStore = appModel.makeChatOfflineStore()
+        let offlineStore = appModel.makeChatOfflineStore(site: 11)
         let voiceNoteRecorder = appModel.voiceNoteRecorder
         let viewModel = OpenClawChatViewModel(
             sessionKey: appModel.chatSessionKey,

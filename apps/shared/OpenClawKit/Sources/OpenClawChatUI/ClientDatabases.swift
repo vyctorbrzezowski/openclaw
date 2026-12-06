@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import GRDB
+import OpenClawKit
 import OSLog
 
 private let databaseLogger = Logger(subsystem: "ai.openclaw", category: "OpenClawClientDatabases")
@@ -47,8 +48,15 @@ public final class OpenClawClientDatabases: @unchecked Sendable {
     public init(
         directoryURL: URL,
         legacyDirectoryURLs: [URL] = [],
-        registeredGatewayIDs: [String]? = nil) throws
+        registeredGatewayIDs: [String]? = nil,
+        r3CalledFromBody: Bool? = nil) throws
     {
+        let span = R3Perf.begin("db.openAndMigrate")
+        if span != 0 {
+            R3Perf.event("db.open.isMain", span, value: Thread.isMainThread ? 1 : 0)
+            if let r3CalledFromBody { R3Perf.event("db.open.inBody", span, value: r3CalledFromBody ? 1 : 0) }
+        }
+        defer { R3Perf.end("db.openAndMigrate", span) }
         self.directoryURL = directoryURL
         self.legacyDirectoryURLs = legacyDirectoryURLs
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
@@ -135,6 +143,9 @@ public final class OpenClawClientDatabases: @unchecked Sendable {
     public func loadSessionRoutingIdentity(
         gatewayID: String) -> OpenClawChatSessionRoutingIdentity?
     {
+        let span = R3Perf.begin("db.readRoutingIdentity")
+        if span != 0 { R3Perf.event("db.routing.isMain", span, value: Thread.isMainThread ? 1 : 0) }
+        defer { R3Perf.end("db.readRoutingIdentity", span) }
         do {
             return try self.stateQueue.read { db in
                 guard let row = try Row.fetchOne(
@@ -496,6 +507,8 @@ extension OpenClawClientDatabases {
     }
 
     private static func openStateDatabase(at url: URL) throws -> DatabaseQueue {
+        let span = R3Perf.begin("db.stateOpenMigrate")
+        defer { R3Perf.end("db.stateOpenMigrate", span) }
         let queue = try DatabaseQueue(
             path: url.path,
             configuration: self.configuration(label: "OpenClaw.client-state"))
@@ -511,6 +524,8 @@ extension OpenClawClientDatabases {
     }
 
     private static func openRepairableCacheDatabase(at url: URL) throws -> DatabaseQueue {
+        let span = R3Perf.begin("db.cacheOpenPrepare")
+        defer { R3Perf.end("db.cacheOpenPrepare", span) }
         func openCache() throws -> DatabaseQueue {
             let queue = try DatabaseQueue(
                 path: url.path,

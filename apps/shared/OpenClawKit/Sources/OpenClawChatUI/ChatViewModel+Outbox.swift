@@ -1290,6 +1290,7 @@ extension OpenClawChatViewModel {
                 expectedSessionSettings: command.expectedSessionSettings,
                 queueMode: command.queueMode)
             target.replyToId = command.replyToId
+            if isReplayingUnconfirmedSend || command.retryCount > 0 { R3Perf.count("send.retry.outbox") }
             let response = try await routeLease.sendMessage(
                 sessionKey: command.deliverySessionKey,
                 target: target,

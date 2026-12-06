@@ -95,6 +95,7 @@ struct SidebarDrawerPanGesture: UIGestureRecognizerRepresentable {
     let intent: SidebarDrawerGesturePolicy.Intent
     let policy: SidebarDrawerGesturePolicy
     let sidebarWidth: CGFloat
+    var onBeginOpening: () -> Void = {}
     let onChanged: (CGFloat) -> Void
     let onEnded: (SidebarDrawerGesturePolicy.Action) -> Void
 
@@ -126,7 +127,10 @@ struct SidebarDrawerPanGesture: UIGestureRecognizerRepresentable {
         let translation = recognizer.drawerTranslation.width
         switch recognizer.state {
         case .began, .changed:
-            if recognizer.state == .began { Self.mark(self.intent, "began") }
+            if recognizer.state == .began {
+                if self.intent == .open { self.onBeginOpening() }
+                Self.mark(self.intent, "began")
+            }
             self.onChanged(SidebarDrawerGesturePolicy.trackingOffset(
                 for: self.intent,
                 translation: translation,

@@ -78,6 +78,7 @@ extension OpenClawChatViewModel {
             } catch {
                 return .failed
             }
+            R3Perf.count("history.retry.unavailable")
         }
         #endif
         return await self.refreshHistory(request: request, policy: policy)
@@ -203,9 +204,12 @@ extension OpenClawChatViewModel {
         var payload: OpenClawChatHistoryPayload
         var replacingCanonicalHistory: Bool
         var decodedMessages: [OpenClawChatMessage]?
+        var hasRead = false
         while true {
             guard !Task.isCancelled, !self.isTransportDetached,
                   self.canApplyHistory(request) else { return nil }
+            if hasRead { R3Perf.count("history.retry.cursor") }
+            hasRead = true
             request.deltaCursor = self.historyDeltaCursor
             var malformedCursorPayload = false
             decodedMessages = nil
@@ -222,6 +226,7 @@ extension OpenClawChatViewModel {
                 } catch is DecodingError {
                     guard self.canApplyHistory(request) else { return nil }
                     if request.deltaCursor != self.historyDeltaCursor { continue }
+                    R3Perf.count("history.retry.canonical")
                     payload = try await transport.requestHistory(
                         sessionKey: request.session.key,
                         cursor: nil,
@@ -248,6 +253,7 @@ extension OpenClawChatViewModel {
                 payload.kind == "reset" ||
                 (payload.kind == "delta" && decodedMessages == nil)
             if payload.kind == "reset" || payload.kind == "delta" && replacingCanonicalHistory {
+                R3Perf.count("history.retry.canonical")
                 decodedMessages = nil
                 if let canonicalRead {
                     let canonical = try await canonicalRead()

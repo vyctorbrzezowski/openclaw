@@ -1,4 +1,5 @@
 import OpenClawChatUI
+import OpenClawKit
 import SwiftUI
 
 /// Sidebar visibility. Only small leaf views and modifiers read it, so a toggle does not
@@ -10,6 +11,30 @@ final class RootSidebarPresentation {
     /// Follows `isPresented` once the toggle animation settles. Content that pauses or
     /// restyles behind the drawer reads this, so its work never delays the animation.
     var isSettledPresented: Bool
+
+    @ObservationIgnored private(set) var r3OpeningID: UInt64 = 0
+    @ObservationIgnored private var r3FrameRequested = false
+
+    @MainActor func r3BeginOpening() {
+        guard R3Perf.enabled, self.r3OpeningID == 0 else { return }
+        self.r3FrameRequested = false
+        self.r3OpeningID = R3Perf.begin("drawer.firstRow")
+    }
+
+    @MainActor func r3CancelOpening() {
+        guard self.r3OpeningID != 0 else { return }
+        if !self.r3FrameRequested {
+            R3Perf.event("drawer.interrupted", self.r3OpeningID)
+            R3Perf.end("drawer.firstRow", self.r3OpeningID)
+        }
+        self.r3OpeningID = 0
+    }
+
+    @MainActor func r3RowVisible(_ id: UInt64) {
+        guard id != 0, self.r3OpeningID == id, !self.r3FrameRequested else { return }
+        self.r3FrameRequested = true
+        R3Perf.presented("drawer.firstRow", id)
+    }
 
     init(isPresented: Bool) {
         self.isPresented = isPresented
@@ -110,7 +135,7 @@ struct RootSidebarShell<Sidebar: View, Detail: View>: View {
             case .close:
                 self.onHide()
             case .ignore:
-                break
+                self.presentation.r3CancelOpening()
             }
         }
     }
@@ -144,6 +169,7 @@ private struct RootSidebarDrawerGestures: ViewModifier {
             intent: intent,
             policy: policy,
             sidebarWidth: self.sidebarWidth,
+            onBeginOpening: self.presentation.r3BeginOpening,
             onChanged: self.onChanged,
             onEnded: self.onEnded)
     }
@@ -168,6 +194,9 @@ private struct RootSidebarLayerPresentation: ViewModifier {
             reduceMotion: self.reduceMotion) / self.sidebarWidth : 1
         let shade = self.colorScheme == .dark ? 0.24 : 0.14
         return content
+            // Rows are inset from the leading edge. A sliver showing only the drawer margin is not a row.
+            .environment(\.r3DrawerOpening, self.isDrawerLayout && reveal * self.sidebarWidth > RootSidebar.rowLeadingInset
+                ? self.presentation.r3OpeningID : 0)
             .environment(
                 \.sessionActivityRingsVisible,
                 isPresented || self.presentation.isSettledPresented ||

@@ -29,7 +29,9 @@ actor IOSSourceResourceLoader {
         await self.loader(ifCurrentRoute: route)?.loadFavicon(host: host)
     }
 
-    func loadAgentAvatar(_ source: String, ifCurrentRoute route: GatewayNodeSessionRoute) async -> Data? {
+    func loadAgentAvatar(
+        _ source: String, ifCurrentRoute route: GatewayNodeSessionRoute, receipt: UInt64) async -> Data?
+    {
         guard let connection = await connectionProvider(),
               let context = await self.loadContext(ifCurrentRoute: route),
               let url = OpenClawSidebarAgentAvatarSource.resourceURL(source, context: context),
@@ -37,11 +39,12 @@ actor IOSSourceResourceLoader {
                   url: url,
                   maximumBytes: OpenClawSidebarAgentAvatarSource.maximumBytes,
                   connection: connection,
-                  route: route),
+                  route: route, avatarReceipt: receipt),
               (response as? HTTPURLResponse)?.statusCode == 200,
               response.mimeType?.lowercased().hasPrefix("image/") == true,
               !data.isEmpty
         else { return nil }
+        if receipt != 0 { R3Perf.event("11.bytes.http", receipt, value: data.count) }
         return data
     }
 
@@ -61,7 +64,7 @@ actor IOSSourceResourceLoader {
               (response as? HTTPURLResponse)?.statusCode == 200,
               response.mimeType?.lowercased().hasPrefix("image/") == true
         else { return nil }
-        return AgentIdentityPresentation.image(data: data)?.pngData()
+        return AgentIdentityPresentation.image(data: data, isAgentPortrait: false)?.pngData()
     }
 
     /// A plugin's artwork from the route the Control UI Plugins page reads it from. The Gateway
@@ -285,7 +288,8 @@ actor IOSSourceResourceLoader {
         url: URL,
         maximumBytes: Int,
         connection: IOSMediaArtifactLoader.Connection,
-        route: GatewayNodeSessionRoute) async throws -> (Data, URLResponse)
+        route: GatewayNodeSessionRoute,
+        avatarReceipt: UInt64 = 0) async throws -> (Data, URLResponse)
     {
         guard let authorization = await gateway.httpResourceAuthorization(ifCurrentRoute: route),
               authorization.url == connection.config.url
@@ -313,6 +317,11 @@ actor IOSSourceResourceLoader {
                 throw CancellationError()
             }
             let response = try await session.data(for: request, maximumBytes: maximumBytes)
+            // Capture delivery before the post-download route check can suspend. Only the later
+            // bytes.http mark confirms an accepted image body, not an error page or a retired route.
+            if avatarReceipt != 0, (response.1 as? HTTPURLResponse)?.statusCode == 200 {
+                R3Perf.event("11.http.body", avatarReceipt, value: response.0.count)
+            }
             guard await self.isCurrent(connection: connection, route: route) else {
                 throw CancellationError()
             }

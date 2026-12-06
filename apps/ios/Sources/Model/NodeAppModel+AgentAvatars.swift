@@ -71,9 +71,20 @@ extension NodeAppModel {
     var cachedAgentIdentities: IOSCachedAgentIdentities {
         let ownerID = self.chatViewModelOwnerID
         if let memo = self.cachedAgentIdentitiesMemo, memo.ownerID == ownerID { return memo }
-        let memo = IOSCachedAgentIdentities(
-            ownerID: ownerID,
-            agents: self.makeChatOfflineStore()?.loadAgentIdentities() ?? [])
+        let store = self.makeChatOfflineStore(site: 7)
+        let agents: [OpenClawChatCachedAgentIdentity]
+        if let store {
+            let span = R3Perf.begin("db.readAgentIdentities")
+            if span != 0 {
+                R3Perf.event("db.identity.inBody", span, value: IOSR3BodyRead.active ? 1 : 0)
+                R3Perf.event("db.identity.isMain", span, value: Thread.isMainThread ? 1 : 0)
+            }
+            agents = store.loadAgentIdentities()
+            R3Perf.end("db.readAgentIdentities", span)
+        } else {
+            agents = []
+        }
+        let memo = IOSCachedAgentIdentities(ownerID: ownerID, agents: agents)
         self.cachedAgentIdentitiesMemo = memo
         return memo
     }
@@ -153,52 +164,90 @@ extension NodeAppModel {
             nil as GatewayNodeSessionRoute?
         }
         let gateway = self.operatorSession
-        await withTaskGroup(of: (String, IOSResolvedAgentIdentity?, Data?).self) { group in
+        await withTaskGroup(of: (String, IOSResolvedAgentIdentity?, Data?, UInt64).self) { group in
             for entry in request.entries {
                 let cached = known[entry.agentID].flatMap { $0.entry == entry ? $0 : nil }
                 group.addTask {
                     // Chat names the agent by its resolved identity, and the roster may omit
                     // workspace identity images; resolve it as desktop and web do, once per entry.
                     var resolved = cached
+                    var receipt: UInt64 = 0
                     if resolved == nil, let route,
                        let data = try? await gateway.request(
-                           OpenClawChatGatewayRequests.agentIdentity(agentID: entry.agentID), ifCurrentRoute: route),
-                       let identity = try? JSONDecoder().decode(AgentIdentityResult.self, from: data),
-                       identity.agentid == entry.agentID
+                           OpenClawChatGatewayRequests.agentIdentity(agentID: entry.agentID), ifCurrentRoute: route)
                     {
-                        resolved = IOSResolvedAgentIdentity(
-                            entry: entry,
-                            name: NodeAppModel.identityChatName(identity),
-                            avatarSource: OpenClawChatAgentChoice(id: entry.agentID, avatar: identity.avatar).avatar)
+                        // Start at delivery to the app, not after decoding a potentially large inline portrait.
+                        receipt = R3Perf.begin("11.identityToPublication")
+                        if let identity = try? JSONDecoder().decode(AgentIdentityResult.self, from: data),
+                           identity.agentid == entry.agentID
+                        {
+                            resolved = IOSResolvedAgentIdentity(
+                                entry: entry,
+                                name: NodeAppModel.identityChatName(identity),
+                                avatarSource: OpenClawChatAgentChoice(id: entry.agentID, avatar: identity.avatar).avatar)
+                        } else if receipt != 0 {
+                            R3Perf.event("11.invalidIdentity", receipt)
+                            R3Perf.end("11.identityToPublication", receipt)
+                            receipt = 0
+                        }
+                    } else if cached != nil {
+                        R3Perf.count("avatar.identity.cached")
                     }
                     let fresh = cached == nil ? resolved : nil
                     guard let source = entry.source ?? resolved?.avatarSource, !Task.isCancelled else {
-                        return (entry.agentID, fresh, nil)
+                        return (entry.agentID, fresh, nil, receipt)
                     }
                     if let data = OpenClawSidebarAgentAvatarSource.inlineData(source) {
-                        return (entry.agentID, fresh, data)
+                        // The wire bytes were already in the identity response (or the earlier roster).
+                        // This mark is decoded image bytes available, not another network arrival.
+                        if receipt != 0 {
+                            R3Perf.event(entry.source == nil ? "11.bytes.inlineIdentity" : "11.bytes.inlineRoster",
+                                         receipt, value: data.count)
+                        }
+                        return (entry.agentID, fresh, data, receipt)
                     }
-                    guard let route else { return (entry.agentID, fresh, nil) }
-                    return await (entry.agentID, fresh, loader.loadAgentAvatar(source, ifCurrentRoute: route))
+                    guard let route else { return (entry.agentID, fresh, nil, receipt) }
+                    let data = await loader.loadAgentAvatar(source, ifCurrentRoute: route, receipt: receipt)
+                    return (entry.agentID, fresh, data, receipt)
                 }
             }
-            for await (agentID, identity, data) in group {
-                guard !Task.isCancelled, request == self.agentAvatarRequest else {
+            var discarding = false
+            for await (agentID, identity, data, receipt) in group {
+                if receipt != 0 { R3Perf.event("11.main.begin", receipt) }
+                // A stale group still drains; close each outstanding receipt without claiming a publication.
+                if !discarding, Task.isCancelled || request != self.agentAvatarRequest {
+                    discarding = true
                     group.cancelAll()
-                    return
+                    if !R3Perf.enabled { return }
+                }
+                if discarding {
+                    if receipt != 0 {
+                        R3Perf.event("11.main.end", receipt)
+                        R3Perf.event("11.discarded", receipt)
+                        R3Perf.end("11.identityToPublication", receipt)
+                    }
+                    continue
                 }
                 if let identity {
                     self.agentIdentities[agentID] = identity
                 }
-                if let data, let image = AgentIdentityPresentation.image(data: data) {
-                    self.agentAvatarImages[agentID] = image
-                }
+                let image = data.flatMap { AgentIdentityPresentation.image(data: $0) }
+                if let image { self.agentAvatarImages[agentID] = image }
                 self.resolvedAgentAvatarIDs.insert(agentID)
+                if receipt != 0 {
+                    R3Perf.event("11.main.end", receipt)
+                    if image != nil {
+                        R3Perf.event("11.published", receipt)
+                    } else {
+                        R3Perf.event(data == nil ? "11.noBytes" : "11.invalidImage", receipt)
+                    }
+                    R3Perf.end("11.identityToPublication", receipt)
+                }
             }
         }
         guard !Task.isCancelled, request == self.agentAvatarRequest else { return }
         self.refreshShareRecentAgentLook()
-        if request.isConnected, route != nil, !request.entries.isEmpty, let store = self.makeChatOfflineStore(),
+        if request.isConnected, route != nil, !request.entries.isEmpty, let store = self.makeChatOfflineStore(site: 8),
            GatewayStableIdentifier.matches(store.gatewayID, gatewayID)
         {
             let previous = self.cachedAgentIdentities
@@ -208,7 +257,8 @@ extension NodeAppModel {
                 // A portrait that failed to load this time keeps its last known image.
                 let source = entry.source ?? self.agentIdentities[entry.agentID]?.avatarSource
                 let avatar: Data?
-                if let live = self.agentAvatarImages[entry.agentID], let encoded = live.pngData() {
+                if let live = self.agentAvatarImages[entry.agentID], let encoded = AgentIdentityPresentation.pngData(live)
+                {
                     avatar = encoded
                     images[entry.agentID] = live
                 } else if source != nil {

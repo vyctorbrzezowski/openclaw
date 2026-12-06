@@ -128,6 +128,7 @@ public enum OpenClawChatGatewayPayloadCodec {
     }
 
     public static func decodeSessionsList(_ data: Data, agentID: String?) throws -> OpenClawChatSessionsListResponse {
+        R3Perf.count("sessions.list.decode")
         var decoded = try JSONDecoder().decode(OpenClawChatSessionsListResponse.self, from: data)
         decoded.sessions = decoded.sessions.map { row in
             var row = row

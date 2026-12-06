@@ -34,6 +34,17 @@ final class NativeGatewayWebSocketFixture: @unchecked Sendable {
         }
     }
 
+    /// Counts JSON envelope bytes, not WebSocket/TCP framing. No headers, IDs, or payloads.
+    struct WireReceipt: Sendable {
+        let method: String
+        let requestBytes: Int
+        let responseBytes: Int?
+        let ok: Bool
+    }
+
+    var wireReceipts: [WireReceipt] { self.queue.sync { self.openWireReceipts } }
+    private var openWireReceipts: [WireReceipt] = []
+
     struct HTTPResponse: Sendable {
         var status = 200
         var headers: [String: String] = [:]
@@ -118,14 +129,21 @@ final class NativeGatewayWebSocketFixture: @unchecked Sendable {
               let id = request["id"] as? String
         else { return false }
         let params = request["params"] as? [String: Any] ?? [:]
-        if let payload = handler(client.role, method, params) {
-            self.sendJSON(["type": "res", "id": id, "ok": true, "payload": payload], index: index)
+        let payload = handler(client.role, method, params)
+        let sent: Int?
+        if let payload {
+            sent = self.sendJSON(["type": "res", "id": id, "ok": true, "payload": payload], index: index)
         } else {
-            self.sendJSON([
+            sent = self.sendJSON([
                 "type": "res", "id": id, "ok": false,
                 "error": ["code": "INVALID_REQUEST", "message": "unknown method: \(method)"],
             ], index: index)
         }
+        let bucket: String = switch method {
+        case "sessions.list", "chat.history", "chat.metadata", "models.list", "chat.send", "sessions.messages.subscribe": method
+        default: "other"
+        }
+        self.openWireReceipts.append(.init(method: bucket, requestBytes: data.count, responseBytes: sent, ok: payload != nil))
         return true
     }
 
@@ -579,16 +597,16 @@ final class NativeGatewayWebSocketFixture: @unchecked Sendable {
         self.sendJSON(frame, index: index)
     }
 
-    private func sendJSON(_ frame: [String: Any], index: Int) {
+    @discardableResult private func sendJSON(_ frame: [String: Any], index: Int) -> Int? {
         guard let data = try? JSONSerialization.data(withJSONObject: frame) else {
             self.close(index)
-            return
+            return nil
         }
-        self.sendFrame(opcode: 0x1, payload: data, index: index)
+        return self.sendFrame(opcode: 0x1, payload: data, index: index) ? data.count : nil
     }
 
-    private func sendFrame(opcode: UInt8, payload: Data, index: Int) {
-        guard let client = self.clients[index] else { return }
+    @discardableResult private func sendFrame(opcode: UInt8, payload: Data, index: Int) -> Bool {
+        guard let client = self.clients[index] else { return false }
         var frame = Data([0x80 | opcode])
         switch payload.count {
         case 0...125:
@@ -599,13 +617,14 @@ final class NativeGatewayWebSocketFixture: @unchecked Sendable {
             frame.append(UInt8(payload.count & 0xFF))
         default:
             self.close(index)
-            return
+            return false
         }
         frame.append(payload)
         client.connection.send(content: frame, completion: .contentProcessed { [weak self] error in
             guard error != nil else { return }
             self?.close(index)
         })
+        return true
     }
 
     private func close(_ index: Int) {

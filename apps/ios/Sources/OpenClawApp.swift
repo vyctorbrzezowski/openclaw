@@ -150,6 +150,13 @@ final class OpenClawAppDelegate: NSObject, UIApplicationDelegate, @preconcurrenc
         _ application: UIApplication,
         didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool
     {
+        if R3Perf.enabled {
+            R3Perf.event("launch.didFinish")
+            R3Perf.event("launch.applicationState", value: application.applicationState.rawValue)
+            R3Perf.event("launch.protectedData", value: application.isProtectedDataAvailable ? 1 : 0)
+            R3Perf.event("launch.prewarm", value: ProcessInfo.processInfo.environment["ActivePrewarm"] == "1" ? 1 : 0)
+            IOSR3LaunchProbe.inspectExistingDatabaseProtection()
+        }
         GatewayDiagnostics.log("app delegate: didFinishLaunching")
         if self.appModel == nil {
             self.appModel = OpenClawAppModelRegistry.appModel
@@ -165,6 +172,7 @@ final class OpenClawAppDelegate: NSObject, UIApplicationDelegate, @preconcurrenc
     }
 
     func applicationProtectedDataDidBecomeAvailable(_: UIApplication) {
+        R3Perf.event("launch.protectedDataAvailable")
         guard self.retryGatewayBootstrapOnUnlock else { return }
         self.retryGatewayBootstrapOnUnlock = false
         GatewaySettingsStore.bootstrapPersistence()
@@ -200,10 +208,11 @@ final class OpenClawAppDelegate: NSObject, UIApplicationDelegate, @preconcurrenc
     }
 
     func application(
-        _: UIApplication,
+        _ application: UIApplication,
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void)
     {
+        if R3Perf.enabled { R3Perf.event("wake.push.protectedData", value: application.isProtectedDataAvailable ? 1 : 0) }
         Task { @MainActor in
             if let push = ApprovalNotificationBridge.parseResolvedPush(userInfo: userInfo) {
                 if let appModel = self.resolvedAppModel() {
@@ -211,6 +220,7 @@ final class OpenClawAppDelegate: NSObject, UIApplicationDelegate, @preconcurrenc
                 } else {
                     self.pendingExecApprovalResolvedPushes.append(push)
                 }
+                R3Perf.event("wake.push.result", value: Int(UIBackgroundFetchResult.newData.rawValue))
                 completionHandler(.newData)
                 return
             }
@@ -220,6 +230,7 @@ final class OpenClawAppDelegate: NSObject, UIApplicationDelegate, @preconcurrenc
                 }
                 self.logger.info("APNs wake skipped: appModel unavailable")
                 self.scheduleBackgroundWakeRefresh(afterSeconds: 90, reason: "silent_push_no_model")
+                R3Perf.event("wake.push.result", value: Int(UIBackgroundFetchResult.noData.rawValue))
                 completionHandler(.noData)
                 return
             }
@@ -227,7 +238,9 @@ final class OpenClawAppDelegate: NSObject, UIApplicationDelegate, @preconcurrenc
             if !result.handled {
                 self.scheduleBackgroundWakeRefresh(afterSeconds: 90, reason: "silent_push_not_applied")
             }
-            completionHandler(result == .newData ? .newData : .noData)
+            let fetchResult: UIBackgroundFetchResult = result == .newData ? .newData : .noData
+            R3Perf.event("wake.push.result", value: Int(fetchResult.rawValue))
+            completionHandler(fetchResult)
         }
     }
 
@@ -272,6 +285,7 @@ final class OpenClawAppDelegate: NSObject, UIApplicationDelegate, @preconcurrenc
     }
 
     private func handleBackgroundWakeRefresh(task: BGAppRefreshTask) {
+        if R3Perf.enabled { R3Perf.event("wake.refresh.protectedData", value: UIApplication.shared.isProtectedDataAvailable ? 1 : 0) }
         self.scheduleBackgroundWakeRefresh(afterSeconds: 15 * 60, reason: "reschedule")
         self.backgroundWakeAttempt?.expire()
 
@@ -280,6 +294,7 @@ final class OpenClawAppDelegate: NSObject, UIApplicationDelegate, @preconcurrenc
             return await appModel.handleBackgroundRefreshWake(trigger: "bg_app_refresh")
         }
         let attempt = BackgroundWakeRefreshAttempt(wakeTask: wakeTask) { success in
+            R3Perf.event("wake.refresh.result", value: success ? 1 : 0)
             task.setTaskCompleted(success: success)
         }
         self.backgroundWakeAttempt = attempt
@@ -605,7 +620,10 @@ struct OpenClawApp: App {
     @UIApplicationDelegateAdaptor(OpenClawAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
 
+    private let perf: IOSR3LaunchProbe
+
     init() {
+        self.perf = IOSR3LaunchProbe()
         Self.installUncaughtExceptionLogger()
         GatewaySettingsStore.bootstrapPersistence()
         (UserDefaults(suiteName: OpenClawAppGroup.identifier) ?? .standard)
@@ -669,8 +687,13 @@ struct OpenClawApp: App {
     }
 
     var body: some Scene {
+        let _ = self.perf.firstBody()
         WindowGroup {
-            RootTabs()
+            RootTabs(r3Launch: self.perf)
+                .onAppear { self.perf.rootAppeared() }
+                .onReceive(NotificationCenter.default.publisher(for: UIScene.willEnterForegroundNotification)) { _ in
+                    self.perf.willEnterForeground()
+                }
                 .openClawToasts(self.appModel.toasts)
                 #if DEBUG
                 .task { await Self.sendDebugSpokenTurnIfRequested(self.appModel) }
@@ -726,6 +749,7 @@ struct OpenClawApp: App {
                     self.gatewayController.setScenePhase(newValue)
                     self.appDelegate.scenePhaseChanged(newValue)
                     self.applyWindowTint()
+                    self.perf.phaseChanged(newValue)
                 }
         }
     }

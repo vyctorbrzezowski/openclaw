@@ -100,7 +100,10 @@ struct RootTabs: View {
     @State private var didApplyInitialChatSession: Bool = false
     @State private var gatewaySetupRequest: GatewaySetupRequest?
 
-    init(initialSidebarVisibility: Bool? = nil) {
+    private let r3Launch: IOSR3LaunchProbe?
+
+    init(initialSidebarVisibility: Bool? = nil, r3Launch: IOSR3LaunchProbe? = nil) {
+        self.r3Launch = r3Launch
         let resolvedVisibility = initialSidebarVisibility ?? Self.initialSidebarVisibility
         _sidebarPresentation = State(initialValue: RootSidebarPresentation(isPresented: resolvedVisibility ?? false))
         _initialSidebarVisibilityOverride = State(initialValue: resolvedVisibility)
@@ -169,6 +172,7 @@ struct RootTabs: View {
     }
 
     var body: some View {
+        let _ = self.r3Launch?.firstRootBody()
         self.rootPresentation(
             self.rootLifecycle(
                 self.rootOverlays(self.sidebarSplitContent)))
@@ -345,7 +349,8 @@ struct RootTabs: View {
                 selectSession: self.selectSidebarSession,
                 openPagesEditor: self.openSidebarPagesEditor,
                 openSearch: { self.setSearchPresented(true) },
-                drawerFooterBottomInset: drawerSafeAreaInsets.map { $0.bottom + 8 } ?? 0)
+                drawerFooterBottomInset: drawerSafeAreaInsets.map { $0.bottom + 8 } ?? 0,
+                r3RowVisible: self.sidebarPresentation.r3RowVisible)
         }
         .padding(.top, drawerSafeAreaInsets?.top ?? 0)
         .safeAreaPadding(.top, drawerSafeAreaInsets == nil ? 8 : 0)
@@ -949,11 +954,13 @@ extension RootTabs {
     }
 
     private func showSidebar() {
+        if self.isSidebarDrawerLayout, !self.sidebarPresentation.isPresented { self.sidebarPresentation.r3BeginOpening() }
         if !self.isSidebarDrawerLayout { self.splitSidebarVisibility = true }
         self.setSidebarPresented(true)
     }
 
     private func hideSidebar() {
+        self.sidebarPresentation.r3CancelOpening()
         if !self.isSidebarDrawerLayout { self.splitSidebarVisibility = false }
         self.setSidebarPresented(false)
     }
@@ -971,6 +978,7 @@ extension RootTabs {
         guard !self.didResolveSidebarLayout || layoutMode != previousLayoutMode else { return }
         let initialVisibility = self.didResolveSidebarLayout ? nil : self.initialSidebarVisibilityOverride
         self.didResolveSidebarLayout = true
+        self.sidebarPresentation.r3CancelOpening()
         self.isSidebarDrawerLayout = layoutMode == .drawer
         // A drawer never opens just because the window narrowed. The user's split
         // preference survives the compact interval, including an explicitly hidden sidebar.

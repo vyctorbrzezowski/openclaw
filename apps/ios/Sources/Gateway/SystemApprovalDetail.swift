@@ -75,10 +75,11 @@ struct SystemApprovalDetail: View {
         return ScrollView {
             VStack(spacing: 12) {
                 if let agentID = self.prompt.agentId {
-                    let name = self.appModel.agentIdentityName(for: agentID) ?? self.appModel
-                        .agentDisplayName(for: agentID)
+                    let name = IOSR3BodyRead.evaluate {
+                        self.appModel.agentIdentityName(for: agentID) ?? self.appModel.agentDisplayName(for: agentID)
+                    }
                     ChatInfoAvatar(
-                        image: self.appModel.agentAvatarImage(for: agentID),
+                        image: IOSR3BodyRead.evaluate { self.appModel.agentAvatarImage(for: agentID) },
                         badge: AgentIdentityPresentation.initialsBadge(for: name),
                         size: 56)
                     Text(verbatim: name).font(OpenClawType.subheadMedium).foregroundStyle(.secondary)

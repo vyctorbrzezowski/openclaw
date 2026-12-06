@@ -1,3 +1,4 @@
+import OpenClawKit
 import SwiftUI
 
 extension EnvironmentValues {
@@ -45,7 +46,8 @@ final class ChatMarkdownPreparation {
         let input = Input(text: text, isComplete: isComplete, defaultDisclosureSummary: defaultDisclosureSummary)
         if let prepared, prepared.input == input { return prepared.snapshot }
         func make() -> ChatMarkdownRenderSnapshot {
-            ChatMarkdownRenderSnapshot(
+            R3Perf.count("markdown.prepare")
+            return ChatMarkdownRenderSnapshot(
                 text: text, isComplete: isComplete, defaultDisclosureSummary: defaultDisclosureSummary)
         }
         let snapshot = completed?.snapshot(for: input, create: make) ?? make()

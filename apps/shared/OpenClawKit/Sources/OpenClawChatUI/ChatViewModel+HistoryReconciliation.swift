@@ -57,6 +57,7 @@ extension OpenClawChatViewModel {
             } else {
                 row = item
             }
+            R3Perf.count("history.row.decode")
             if let message = try? GatewayPayloadDecoding.decode(row, as: OpenClawChatMessage.self) {
                 messages.append(message)
             } else if isDelta {
@@ -825,6 +826,7 @@ extension OpenClawChatViewModel {
     }
 
     func advanceSessionGeneration() {
+        self.r3DiscardSelection()
         self.cancelHistoryInvalidationRefresh()
         self.sessionGeneration &+= 1
         self.invalidateHistoryCursor()
@@ -1028,6 +1030,8 @@ extension OpenClawChatViewModel {
         // is written through so the next cold open pre-paints current rows.
         self.hasAppliedLiveHistory = true
         self.isShowingCachedTranscript = false
+        R3Perf.count("history.network.commit")
+        self.r3TranscriptCommitted(cache: false)
         self.recordTranscriptPresentationTarget(from: payload, isDelta: isDelta)
         self.syncSessionReactions()
         // An empty post-send refresh is incomplete by contract: reconciliation

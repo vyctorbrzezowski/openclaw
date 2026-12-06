@@ -1,4 +1,5 @@
 import Foundation
+import OpenClawKit
 
 // Offline transcript cache integration. The cache only pre-paints cold opens
 // and covers offline browsing; live gateway responses are always the source
@@ -66,6 +67,7 @@ extension OpenClawChatViewModel {
     }
 
     func appendMessage(_ message: OpenClawChatMessage) {
+        R3Perf.count("transcript.append")
         self.messages.append(message)
         self.markTimelineChanged()
     }
@@ -92,6 +94,7 @@ extension OpenClawChatViewModel {
         let reconciled = narration.reconcile(messages, settled: narrationSettled)
         if reconciled.changed { self.narration = narration }
         guard self.messages != reconciled.messages || reconciled.changed else { return }
+        R3Perf.count("transcript.replace")
         self.retireStreamingSource(for: reconciled.messages)
         self.messages = reconciled.messages
         self.seedInputHistory(from: reconciled.messages)
@@ -295,7 +298,35 @@ extension OpenClawChatViewModel {
             }
             self.replaceMessages(cached)
             self.isShowingCachedTranscript = true
+            R3Perf.count("history.cache.commit")
+            self.r3TranscriptCommitted(cache: true)
         }
+    }
+
+    /// Only the first admitted history result finishes an opening or switch. An unchanged
+    /// network refresh after a cache paint must not manufacture a second presentation sample.
+    func r3TranscriptCommitted(cache: Bool) {
+        guard R3Perf.enabled else { return }
+        if self.r3SelectionID != 0 {
+            let id = self.r3SelectionID
+            self.r3SelectionID = 0
+            R3Perf.event(cache ? "03.commit.cache" : "03.commit.network", id)
+            R3Perf.presented("03.selectToFrame", id)
+        } else if self.r3AwaitingOpeningCommit {
+            self.r3AwaitingOpeningCommit = false
+            let id = R3Perf.begin("01c.commitToFrame")
+            // 1b starts at 1a's actual targetTimestamp, not at a task start or onAppear.
+            // Join the two boundaries in the cold-launch receipt; never invent a first frame.
+            R3Perf.event(cache ? "01b.commit.cache" : "01c.commit.network", id)
+            R3Perf.presented("01c.commitToFrame", id)
+        }
+    }
+
+    func r3DiscardSelection() {
+        guard self.r3SelectionID != 0 else { return }
+        R3Perf.event("03.superseded", self.r3SelectionID)
+        R3Perf.end("03.selectToFrame", self.r3SelectionID)
+        self.r3SelectionID = 0
     }
 
     static func transcriptCacheAgentID(sessionKey: String, agentID: String?) -> String? {

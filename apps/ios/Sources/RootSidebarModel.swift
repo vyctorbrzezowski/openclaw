@@ -53,6 +53,10 @@ struct ChatSessionRosterSnapshot: Sendable {
                 return Self(sessions: sessions, isCached: false, totalCount: totalCount, isComplete: false)
             }
             pageCount += 1
+            let span = R3Perf.begin("drawer.rosterPage")
+            R3Perf.count("drawer.rosterPage.calls")
+            R3Perf.event("drawer.rosterPage.ordinal", span, value: pageCount)
+            defer { R3Perf.end("drawer.rosterPage", span) }
             let response: OpenClawChatSessionsListResponse
             do {
                 response = try await fetchPage(offset)

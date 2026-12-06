@@ -643,13 +643,28 @@ public actor GatewayChannelActor {
             method: "connect",
             params: ProtoAnyCodable(params))
         let data = try self.encoder.encode(frame)
+        let span = R3Perf.begin("04.connect")
+        var received = false
+        defer {
+            if !received, span != 0 {
+                R3Perf.event("04.noResponse", span)
+                R3Perf.end("04.connect", span)
+            }
+        }
+        R3Perf.count("rpc.attempt")
+        if selectedAuth.authDeviceToken != nil { R3Perf.count("rpc.retry.connectToken") }
+        if span != 0 { R3Perf.event("04.request.bytes", span, value: data.count) }
         try await task.send(.data(data))
+        R3Perf.count("ws.tx.bytes", by: data.count)
         try self.requireCurrentConnection(connectionGeneration)
         do {
             let response = try await self.waitForConnectResponse(
                 reqId: reqId,
                 task: task,
-                connectionGeneration: connectionGeneration)
+                connectionGeneration: connectionGeneration,
+                r3ID: span)
+            received = true
+            R3Perf.end("04.connect", span)
             try self.requireCurrentConnection(connectionGeneration)
             let outcome = try await self.handleConnectResponse(
                 response,
@@ -1072,7 +1087,7 @@ extension GatewayChannelActor {
 extension GatewayChannelActor {
     private func listen(connectionGeneration: UInt64) {
         guard self.isConnected(connectionGeneration: connectionGeneration) else { return }
-        self.task?.receive { [weak self] result in
+        let deliver: @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void = { [weak self] result in
             guard let self else { return }
             switch result {
             case let .failure(err):
@@ -1087,6 +1102,13 @@ extension GatewayChannelActor {
                     await self.listen(connectionGeneration: connectionGeneration)
                 }
             }
+        }
+        // URLSession invokes its completion outside the initiating task. Carry only a test
+        // capture across this boundary; ordinary and signpost-only launches keep the direct path.
+        if let capture = R3Perf.capture {
+            self.task?.receive { result in R3Perf.$capture.withValue(capture) { deliver(result) } }
+        } else {
+            self.task?.receive(completionHandler: deliver)
         }
     }
 
@@ -1164,6 +1186,9 @@ extension GatewayChannelActor {
         }
         switch frame {
         case let .res(res):
+            if let span = self.pending[res.id]?.r3Interval {
+                R3Perf.event("04.response.bytes", span.id, value: data.count)
+            }
             self.finishRequest(id: res.id, result: .success(res))
         case let .event(evt):
             if evt.event == "connect.challenge" { return }
@@ -1236,7 +1261,8 @@ extension GatewayChannelActor {
     private func waitForConnectResponse(
         reqId: String,
         task: WebSocketTaskBox,
-        connectionGeneration: UInt64) async throws -> ResponseFrame
+        connectionGeneration: UInt64,
+        r3ID: UInt64) async throws -> ResponseFrame
     {
         while true {
             let msg = try await task.receive()
@@ -1246,17 +1272,23 @@ extension GatewayChannelActor {
                 throw Self.failure(1, "connect failed (invalid response)")
             }
             if case let .res(res) = frame, res.id == reqId {
+                if r3ID != 0 { R3Perf.event("04.response.bytes", r3ID, value: data.count) }
                 return res
             }
         }
     }
 
     private nonisolated func decodeMessageData(_ msg: URLSessionWebSocketTask.Message) -> Data? {
-        return switch msg {
+        let bytes: Data? = switch msg {
         case let .data(data): data
         case let .string(text): text.data(using: .utf8)
         @unknown default: nil
         }
+        if let bytes {
+            R3Perf.count("ws.rx.bytes", by: bytes.count)
+            R3Perf.count("ws.frame.decode")
+        }
+        return bytes
     }
 
     private func startTickWatchdog(connectionGeneration: UInt64) {
@@ -1493,7 +1525,15 @@ extension GatewayChannelActor {
                             return
                         }
                         do {
+                            if R3Perf.enabled, self.pending[payload.id] != nil {
+                                let name = Self.r3Method(method)
+                                let id = R3Perf.begin(name)
+                                self.pending[payload.id]?.r3Interval = (name, id)
+                                R3Perf.count("rpc.attempt")
+                                R3Perf.event("04.request.bytes", id, value: payload.data.count)
+                            }
                             try await task.sendRequest(.data(payload.data), lifetime: transportLifetime)
+                            R3Perf.count("ws.tx.bytes", by: payload.data.count)
                         } catch is CancellationError {
                             // Cancellation owns only this request. Treating it as socket loss
                             // starts disconnect cleanup and can reject an immediate safe retry.
@@ -1580,7 +1620,9 @@ extension GatewayChannelActor {
         }
         do {
             try Task.checkCancellation()
+            R3Perf.count("rpc.fireAndForget")
             try await task.send(.data(payload.data))
+            R3Perf.count("ws.tx.bytes", by: payload.data.count)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -1657,6 +1699,10 @@ extension GatewayChannelActor {
 
     private func finishRequest(id: String, result: Result<ResponseFrame, Error>) {
         guard let request = self.pending.removeValue(forKey: id) else { return }
+        if let span = request.r3Interval {
+            if case .failure = result { R3Perf.event("04.noResponse", span.id) }
+            R3Perf.end(span.name, span.id)
+        }
         // A deadline belongs to its pending request, including after caller cancellation or disconnect.
         request.timeoutTask?.cancel()
         request.transportLifetime.finish()

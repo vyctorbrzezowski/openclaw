@@ -176,7 +176,7 @@ struct NativeChatSettingsScreen: View {
                 ChatEndPullPreview(
                     destination: self.endPullShortcutBinding.wrappedValue,
                     isEnabled: self.endPullEnabled,
-                    avatar: self.appModel.agentAvatarImage(for: self.appModel.chatAgentId),
+                    avatar: IOSR3BodyRead.evaluate { self.appModel.agentAvatarImage(for: self.appModel.chatAgentId) },
                     userAccent: ColorHexSupport.color(fromHex: self.appModel.gatewayAccentColorHex) ??
                         OpenClawBrand.accent)
                     .overlay(alignment: .topTrailing) {

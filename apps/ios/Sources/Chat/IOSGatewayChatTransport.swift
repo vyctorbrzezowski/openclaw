@@ -408,6 +408,7 @@ ChatPRReaderTransport {
                 offset: offset,
                 configuredAgentsOnly: true)
             let data = try await gateway.request(request, ifCurrentRoute: route)
+            R3Perf.count("sessions.list.decode")
             return try JSONDecoder().decode(OpenClawChatSessionsListResponse.self, from: data)
         }
     }
@@ -615,6 +616,7 @@ ChatPRReaderTransport {
                 cursor: cursor,
                 ifCurrentRoute: route)
         } catch where !inputRunIDs.isEmpty && Self.isUnsupportedHistoryInputRunIDsError(error) {
+            R3Perf.count("history.retry.legacyInputs")
             return try await self.requestHistory(
                 sessionKey: sessionKey,
                 agentID: agentID,
@@ -865,6 +867,7 @@ ChatPRReaderTransport {
         let res = try await gateway.request(
             request,
             ifCurrentRoute: expectedRoute)
+        R3Perf.count("history.payload.decode")
         return try JSONDecoder().decode(OpenClawChatHistoryPayload.self, from: res)
     }
 

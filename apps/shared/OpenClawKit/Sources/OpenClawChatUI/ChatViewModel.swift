@@ -214,6 +214,11 @@ public final class OpenClawChatViewModel {
     private(set) var displayedStreamingAssistantText: String?
     @ObservationIgnored private(set) var displayedStreamingAssistantTextUntracked: String?
     @ObservationIgnored var streamPacing = ChatStreamPacing()
+    // Measurement state never participates in SwiftUI observation.
+    @ObservationIgnored var r3AwaitingOpeningCommit = true
+    @ObservationIgnored var r3SelectionID: UInt64 = 0
+    @ObservationIgnored var r3StreamBatchID: UInt64 = 0
+    @ObservationIgnored var r3DisplayedBatchID: UInt64 = 0
     private(set) var liveTextShape = 0
 
     public private(set) var toolActivities: [OpenClawChatPendingToolCall] = []
@@ -221,6 +226,7 @@ public final class OpenClawChatViewModel {
 
     func markTimelineChanged() {
         self.timelineRevision &+= 1
+        R3Perf.count("timeline.publish")
     }
 
     /// Explicit local admission, not received transcript rows or outbox restoration.
@@ -716,6 +722,8 @@ public final class OpenClawChatViewModel {
     /// Permanently retires a replaced presentation without aborting its gateway run.
     public func detachTransport() {
         guard !self.isTransportDetached else { return }
+        self.r3DiscardSelection()
+        self.r3DiscardStreamBatch()
         self.flushComposerDraftText()
         self.composerDraftSync.load?.cancel()
         self.cancelHistoryInvalidationRefresh()
@@ -869,7 +877,7 @@ public final class OpenClawChatViewModel {
 extension OpenClawChatViewModel {
     // MARK: - Internals
 
-    func updateStreamingAssistantText(_ text: String?, runID: String? = nil) {
+    func updateStreamingAssistantText(_ text: String?, runID: String? = nil, batchID: UInt64 = 0) {
         let owner = text == nil ? nil : runID
         let ownerChanged = self.streamingAssistantRunID != owner
         if text == nil {
@@ -883,13 +891,31 @@ extension OpenClawChatViewModel {
         }
         self.streamingAssistantRunID = owner
         guard self.streamingAssistantText != text || ownerChanged else { return }
+        if self.r3StreamBatchID != 0, self.r3StreamBatchID != batchID || text == nil {
+            self.r3DiscardStreamBatch()
+        }
+        self.r3StreamBatchID = text == nil ? 0 : batchID
         self.streamingAssistantText = text
+        R3Perf.count("stream.source.publish")
         self.scheduleStreamingAssistantDisplay(text)
         if ownerChanged { self.markTimelineChanged() }
     }
 
     func applyStreamingAssistantDisplay(_ text: String?) {
         guard self.displayedStreamingAssistantTextUntracked != text else { return }
+        defer {
+            if text != nil {
+                R3Perf.count("stream.batch.publish")
+                self.r3DisplayedBatchID = self.r3StreamBatchID
+                if self.r3StreamBatchID != 0 {
+                    R3Perf.event("05.published", self.r3StreamBatchID)
+                    R3Perf.presented("05.eventToFrame", self.r3StreamBatchID)
+                    self.r3StreamBatchID = 0
+                }
+            } else {
+                self.r3DisplayedBatchID = 0
+            }
+        }
         // Compare both projections against current history: a durable row may have suppressed
         // the previous live words since the last stream update.
         let previousShape = self.streamingTextShape(self.displayedStreamingAssistantTextUntracked)
@@ -901,6 +927,13 @@ extension OpenClawChatViewModel {
         guard self.streamingTextShape(text) != previousShape else { return }
         self.liveTextShape &+= 1
         self.markTimelineChanged()
+    }
+
+    func r3DiscardStreamBatch() {
+        guard self.r3StreamBatchID != 0 else { return }
+        R3Perf.event("05.noPublication", self.r3StreamBatchID)
+        R3Perf.end("05.eventToFrame", self.r3StreamBatchID)
+        self.r3StreamBatchID = 0
     }
 
     func logDiagnostic(_ message: String) {
@@ -1264,6 +1297,7 @@ extension OpenClawChatViewModel {
             }
             return
         }
+        let r3Selection = R3Perf.begin("03.selectToFrame")
         self.deferredExternalSessionKey = nil
         let preservesTranscript = self.canRetainTranscriptPresentation(
             sessionKey: next,
@@ -1271,6 +1305,8 @@ extension OpenClawChatViewModel {
             routingContract: self.sessionRoutingContract)
         self.prepareComposerForSessionSwitch(to: next, agentID: nextAgentID)
         self.advanceSessionGeneration()
+        self.r3SelectionID = r3Selection
+        self.r3AwaitingOpeningCommit = false
         self.clearSessionOwnedState(preservingTranscriptPresentation: preservesTranscript)
         if self.currentSessionSnapshot().deliveryAgentID != (nextAgentID ?? encodedAgentID ?? self.activeAgentId) {
             if self.sidebarData == nil { self.sessions = [] }

@@ -19,13 +19,23 @@ enum AgentIdentityPresentation {
         return nil
     }
 
-    nonisolated static func image(data: Data) -> UIImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: 144,
-              ] as CFDictionary)
+    nonisolated static func countOnMain(_ name: StaticString) {
+        if R3Perf.enabled, Thread.isMainThread { R3Perf.count(name) }
+    }
+
+    nonisolated static func pngData(_ image: UIImage) -> Data? {
+        self.countOnMain("avatar.encode.main")
+        return image.pngData()
+    }
+
+    nonisolated static func image(data: Data, isAgentPortrait: Bool = true) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        if isAgentPortrait { self.countOnMain("avatar.resize.main") }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 144,
+        ] as CFDictionary)
         else { return nil }
         return UIImage(cgImage: image)
     }

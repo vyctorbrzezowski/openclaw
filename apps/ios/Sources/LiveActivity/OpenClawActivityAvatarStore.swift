@@ -25,12 +25,13 @@ enum OpenClawActivityAvatarStore {
     /// Writes the avatar under a name derived from its pixels, so a new avatar gets a new name and
     /// the widget never shows a stale file. Returns the file name, or nil when there is no container.
     @discardableResult
-    static func store(_ image: UIImage, key: String) -> String? {
+    static func store(_ image: UIImage, key: String, countOnMain: (StaticString) -> Void) -> String? {
         guard let directory else { return nil }
         let size = CGSize(width: Self.pixelSize, height: Self.pixelSize)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
+        countOnMain("avatar.resize.main")
         let thumbnail = UIGraphicsImageRenderer(size: size, format: format).image { _ in
             let source = image.size
             let scale = max(size.width / max(source.width, 1), size.height / max(source.height, 1))
@@ -41,6 +42,7 @@ enum OpenClawActivityAvatarStore {
                 width: drawn.width,
                 height: drawn.height))
         }
+        countOnMain("avatar.encode.main")
         guard let data = thumbnail.pngData() else { return nil }
         let file = "\(Self.safeKey(key))-\(Self.digest(data)).png"
         let url = directory.appendingPathComponent(file)
@@ -48,6 +50,7 @@ enum OpenClawActivityAvatarStore {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             if !FileManager.default.fileExists(atPath: url.path) {
                 try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                countOnMain("avatar.write.main")
             }
             self.prune(keeping: file, in: directory)
             return file

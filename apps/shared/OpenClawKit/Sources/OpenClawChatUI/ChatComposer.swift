@@ -1,6 +1,7 @@
 import CoreTransferable
 import Foundation
 import Observation
+import OpenClawKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -121,6 +122,7 @@ struct OpenClawChatComposer: View {
     @Environment(\.openClawChatComposerPanels) var composerPanels
     @State var showsPermissionsSheet = false
     @State var showsAddSheet = false
+    @State var r3AddTrace: ChatComposerAddTrace?
     /// What runs once the "+" sheet is gone: a picker, or the keyboard after a skill went into the draft.
     @State var addSheetFollowUp: ChatComposerAddFollowUp?
     /// The draft had the keyboard when the "+" sheet opened; it gets it back once the sheet, or the picker
@@ -217,6 +219,11 @@ struct OpenClawChatComposer: View {
             ChatComposerAddSheet(
                 viewModel: self.viewModel,
                 isAttachmentInputEnabled: self.isAttachmentInputEnabled,
+                r3Trace: self.r3AddTrace,
+                onCloseButton: {
+                    if self.addSheetReturnsFocus { self.r3AddTrace?.tappedClose() }
+                    self.closeAddSheet(nil)
+                },
                 onAttachPhotos: { assets in
                     guard self.isAttachmentInputEnabled, !assets.isEmpty else { return }
                     self.viewModel.addRecentPhotos(
@@ -879,6 +886,8 @@ struct OpenClawChatComposer: View {
                 minHeight: self.composerChrome == .clean ? 0 : self.textMinHeight,
                 maxHeight: self.textMaxHeight,
                 onFocusChange: { focused in
+                    // This true edge comes from UITextViewDelegate.textViewDidBeginEditing, not focusRequested.
+                    if focused { self.r3AddTrace?.draftBecameFirstResponder() }
                     self.isFocused = focused
                 },
                 onHistoryUp: {
@@ -1337,6 +1346,11 @@ extension OpenClawChatComposer {
     #if os(iOS)
     /// The "+" sheet opens with the keyboard down, and over any open panel.
     func openAddSheet() {
+        let opening = R3Perf.begin("09.addOpenToFrame")
+        if opening != 0 || self.r3AddTrace != nil {
+            self.r3AddTrace?.cancelFocus()
+            self.r3AddTrace = opening == 0 ? nil : ChatComposerAddTrace(opening: opening)
+        }
         self.addSheetReturnsFocus = self.isFocused
         self.addSheetFollowUp = nil
         self.composerPanels?.dismiss()
@@ -1360,10 +1374,11 @@ extension OpenClawChatComposer {
         #endif
     }
 
-    func returnFocusAfterAddSheet() {
+    func returnFocusAfterAddSheet(fromAddClose: Bool = false) {
         #if os(iOS)
         guard self.addSheetReturnsFocus else { return }
         self.addSheetReturnsFocus = false
+        if fromAddClose { self.recordAddFocusRequest() }
         self.focusDraft()
         #endif
     }
@@ -1575,6 +1590,7 @@ extension OpenClawChatComposer {
     private func dismissAttachmentCapture(keepingAddSheet: Bool = false) {
         #if os(iOS)
         if !keepingAddSheet {
+            self.r3AddTrace?.cancelFocus()
             self.showsAddSheet = false
             self.addSheetReturnsFocus = false
         }
@@ -1640,8 +1656,15 @@ extension OpenClawChatComposer {
     #endif
 
     func sendDraftIfEnabled(queueMode: OpenClawChatQueueMode? = nil) {
-        guard self.canSendMessage else { return }
-        ChatBehaviorProbe.mark("send")
-        self.inputModel?.send(queueMode: queueMode)
+        let tap = R3Perf.begin("08.sendToFrame")
+        if self.canSendMessage {
+            ChatBehaviorProbe.mark("send")
+            if let inputModel {
+                inputModel.send(queueMode: queueMode, r3Tap: tap)
+                return
+            }
+        }
+        if tap != 0 { R3Perf.event("08.notAdmitted", tap) }
+        R3Perf.end("08.sendToFrame", tap)
     }
 }

@@ -933,7 +933,8 @@ extension OpenClawChatView {
             ChatLiveAssistantText(viewModel: self.viewModel) { text in
                 let preparedText = ChatStreamingAssistantText(
                     sourceText: text,
-                    includesThinking: self.displayOptions.contains(.reasoning))
+                    includesThinking: self.displayOptions.contains(.reasoning),
+                    batchID: self.viewModel.r3DisplayedBatchID)
                 if !preparedText.segments.isEmpty {
                     ChatStreamingAssistantBubble(
                         text: preparedText,

@@ -127,7 +127,10 @@ final class LiveActivityManager {
         if source != self.avatarSource {
             self.avatarSource = source
             self.avatar = avatar
-            identity.avatarFile = avatar.flatMap { OpenClawActivityAvatarStore.store($0, key: agentID) }
+            // The store also compiles in the widget, which does not link OpenClawKit.
+            identity.avatarFile = avatar.flatMap {
+                OpenClawActivityAvatarStore.store($0, key: agentID, countOnMain: AgentIdentityPresentation.countOnMain)
+            }
         }
         self.identity = identity
         self.updateTurn(turn, contextChanged: agentChanged || previous != identity)

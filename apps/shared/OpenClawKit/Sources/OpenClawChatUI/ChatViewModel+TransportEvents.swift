@@ -16,6 +16,23 @@ extension OpenClawChatViewModel {
     @discardableResult
     func handleTransportEvent(_ evt: OpenClawChatTransportEvent) -> Task<Void, Never>? {
         guard !self.isTransportDetached else { return nil }
+        // One interval per paced batch, beginning at the consumer's first event (before routing).
+        var batchID: UInt64 = 0
+        var startedBatch = false
+        if R3Perf.enabled, case let .agent(agent) = evt, agent.stream == "assistant" {
+            if self.streamingAssistantRunID == agent.runId { batchID = self.r3StreamBatchID }
+            if batchID == 0 {
+                batchID = R3Perf.begin("05.eventToFrame")
+                startedBatch = true
+            }
+            R3Perf.event("05.received", batchID)
+        }
+        defer {
+            if startedBatch, batchID != self.r3StreamBatchID, batchID != self.r3DisplayedBatchID {
+                R3Perf.event("05.noPublication", batchID)
+                R3Perf.end("05.eventToFrame", batchID)
+            }
+        }
         self.handleSidebarEvent(evt)
         if case .sessionObserver = evt, self.sidebarData != nil { return nil }
         if self.usesWebConversation {
@@ -55,7 +72,7 @@ extension OpenClawChatViewModel {
             self.clearTypist(sentBy: message.message)
             self.handleSessionMessageEvent(message)
         case let .agent(agent):
-            return self.handleAgentEvent(agent)
+            return self.handleAgentEvent(agent, batchID: batchID)
         case let .sessionReaction(event):
             self.handleSessionReactionEvent(event)
         case .progressCardChanged, .sessionPullRequestsChanged:
@@ -816,7 +833,7 @@ extension OpenClawChatViewModel {
         return ChatRunStartup(runID: event.runId, state: .activity, seq: event.seq)
     }
 
-    private func handleAgentEvent(_ evt: OpenClawAgentEventPayload) -> Task<Void, Never>? {
+    private func handleAgentEvent(_ evt: OpenClawAgentEventPayload, batchID: UInt64) -> Task<Void, Never>? {
         if evt.stream == "usage" {
             self.handleAgentUsageEvent(evt)
             return nil
@@ -862,9 +879,9 @@ extension OpenClawChatViewModel {
                 self.liveRunStateByRunID[evt.runId, default: ChatLiveRunState()].hasAgentAssistantText = true
                 self.updateActiveSessionRunWithoutChatSnapshot(false)
                 if evt.data["itemId"]?.value as? String == "cli-assistant:\(evt.runId)" {
-                    self.updateCLIAssistantText(text, runID: evt.runId)
+                    self.updateCLIAssistantText(text, runID: evt.runId, batchID: batchID)
                 } else {
-                    self.updateStreamingAssistantText(text, runID: evt.runId)
+                    self.updateStreamingAssistantText(text, runID: evt.runId, batchID: batchID)
                 }
             }
         case "plan":
