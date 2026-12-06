@@ -6171,6 +6171,8 @@ jobs:
             -only-testing:OpenClawTests/CloudflareAccessSessionStoreTests
             -only-testing:OpenClawTests/ChatTypingFocusTests
             -only-testing:OpenClawTests/ChatSendHydrationTests
+            -only-testing:OpenClawTests/RootSidebarEventInvalidationTests/testOnlyChangedRowsInvalidateTheSidebar
+            -only-testing:OpenClawTests/PerfCountersTests
             -only-testing:OpenClawTests/ChatSessionsCodingTests
             -only-testing:OpenClawTests/SettingsHubTests
             -only-testing:OpenClawTests/SettingsHubVisualProofTests/testIngressAuthorizedDashboardEntryPointsLoadTheSelectedGatewayPage

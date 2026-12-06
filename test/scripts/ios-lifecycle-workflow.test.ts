@@ -382,6 +382,8 @@ it.skipIf(process.platform === "win32").each([
   { owner: "apps/ios/Tests/TalkModeConfigParsingTests.swift", groups: ["voice"] },
   { owner: "apps/ios/Tests/TalkTranscriptCompletionTests.swift", groups: ["voice"] },
   { owner: "apps/ios/Tests/ChatSendHydrationTests.swift", groups: ["lifecycle"] },
+  { owner: "apps/ios/Tests/RootSidebarEventInvalidationTests.swift", groups: ["lifecycle"] },
+  { owner: "apps/ios/Tests/PerfCountersTests.swift", groups: ["lifecycle"] },
   { owner: "apps/ios/Tests/ChatTypingFocusTests.swift", groups: ["lifecycle"] },
   {
     owner: "apps/shared/OpenClawKit/Tests/OpenClawKitTests/ChatSessionsCodingTests.swift",
@@ -430,6 +432,14 @@ it.skipIf(process.platform === "win32").each([
         ? "-only-testing:OpenClawTests/TalkRealtimeVoiceSessionCleanupTests"
         : "-only-testing:OpenClawTests/ChatTypingFocusTests",
     );
+    if (owner.endsWith("/PerfCountersTests.swift")) {
+      expect(test.args).toContain("-only-testing:OpenClawTests/PerfCountersTests");
+    }
+    if (owner.endsWith("/RootSidebarEventInvalidationTests.swift")) {
+      expect(test.args).toContain(
+        "-only-testing:OpenClawTests/RootSidebarEventInvalidationTests/testOnlyChangedRowsInvalidateTheSidebar",
+      );
+    }
     if (owner.endsWith("/ChatComposerTextViewIOSTests.swift")) {
       expect(test.args).toContain("-only-testing:OpenClawTests/ChatComposerTextViewIOSTests");
     }
