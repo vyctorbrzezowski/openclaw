@@ -22,6 +22,10 @@ import { WebSocketServer, WebSocket } from "ws";
 // Forward OPENCLAW_IOS_CONNECTION_STATE_PROOF=1, OPENCLAW_IOS_LIVE_SETUP_CODE,
 // and OPENCLAW_IOS_CONNECTION_STATE_FIXTURE_URL via TEST_RUNNER_ to
 // OpenClawUITests/GatewayConnectionStateUITests/testIndependentConnectionAndRecovery.
+// R3 owns a fresh synthetic state and the *entire* HTTP control surface.
+const r3 = process.argv.includes("--r3")
+  ? await (await import("./ios-r3-shell-fixture.mjs")).createR3ShellFixture(process.argv.slice(2))
+  : null;
 const connectionStateMode = process.argv.includes("--connection-state");
 // AgentWorkspacePaginationUITests uses --workspace-pagination and forwards
 // OPENCLAW_IOS_WORKSPACE_PAGINATION_URL plus OPENCLAW_IOS_LIVE_SETUP_CODE via TEST_RUNNER_.
@@ -267,6 +271,14 @@ const methods = [
   "node.list",
   "sessions.subscribe",
   "sessions.unsubscribe",
+  ...(r3
+    ? [
+        "sessions.messages.subscribe",
+        "sessions.messages.unsubscribe",
+        "chat.startup",
+        "chat.metadata",
+      ]
+    : []),
   "session.status",
   "models.list",
   "sessions.preview",
@@ -401,6 +413,10 @@ function handlePolicyControl(req, res) {
 
 const server = createServer((req, res) => {
   res.setHeader("content-type", "application/json");
+  if (r3) {
+    r3.control(req, res, port);
+    return;
+  }
   if (handleConnectionControl(req, res) || handlePolicyControl(req, res)) {
     return;
   }
@@ -563,7 +579,15 @@ const server = createServer((req, res) => {
     );
   }
 });
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({
+  server,
+  ...(r3
+    ? {
+        maxPayload: 1024 * 1024,
+        verifyClient: ({ req }) => r3.isLocal(req, port, true),
+      }
+    : {}),
+});
 wss.on("connection", (ws) => {
   const currentSearchRow = (row) =>
     ws.searchUpdates?.find((update) => update.key === row.key) ?? row;
@@ -584,22 +608,29 @@ wss.on("connection", (ws) => {
   });
   ws.on("message", (raw) => {
     const data = Array.isArray(raw) ? Buffer.concat(raw) : Buffer.from(raw);
-    const req = JSON.parse(data.toString("utf8"));
-    if (req.type !== "req") {
+    let req;
+    try {
+      req = JSON.parse(data.toString("utf8"));
+    } catch {
+      ws.close(1007, "Invalid JSON");
+      return;
+    }
+    if (req?.type !== "req") {
       return;
     }
     const params = req.params ?? {};
-    requests.push({
-      method: req.method,
-      offset: params.offset,
-      limit: params.limit,
-      role: params.role,
-      ...(connectionStateMode ? { socketRole: ws.proofRole } : {}),
-      sessionKey: params.sessionKey,
-      artifactId: params.artifactId,
-      ...(guestModelPolicy ? { key: params.key } : {}),
-      ...(workspacePreviewMode ? { path: params.path, phase: workspacePreviewPhase } : {}),
-    });
+    if (!r3)
+      requests.push({
+        method: req.method,
+        offset: params.offset,
+        limit: params.limit,
+        role: params.role,
+        ...(connectionStateMode ? { socketRole: ws.proofRole } : {}),
+        sessionKey: params.sessionKey,
+        artifactId: params.artifactId,
+        ...(guestModelPolicy ? { key: params.key } : {}),
+        ...(workspacePreviewMode ? { path: params.path, phase: workspacePreviewPhase } : {}),
+      });
     notifyAttachmentReadyWaiters();
     const reply = (payload) =>
       ws.send(JSON.stringify({ type: "res", id: req.id, ok: true, payload }));
@@ -612,7 +643,11 @@ wss.on("connection", (ws) => {
           error: { code: "INVALID_REQUEST", message, ...(details ? { details } : {}) },
         }),
       );
-    console.log(JSON.stringify(requests.at(-1)));
+    if (r3) {
+      if (r3.dispatch(req.method, params, ws, reply, fail)) return;
+    } else {
+      console.log(JSON.stringify(requests.at(-1)));
+    }
     if (guestModelPolicy && req.method === "config.get") {
       fail("Missing scope: operator.read");
       return;
@@ -772,10 +807,12 @@ wss.on("connection", (ws) => {
                   events: [
                     "exec.approval.requested",
                     "tick",
-                    ...(connectionStateMode ? ["chat"] : []),
+                    ...(connectionStateMode || r3 ? ["chat"] : []),
                     ...(searchOrderMode ? ["sessions.changed"] : []),
                   ],
-                  ...(connectionStateMode ? { capabilities: ["chat-send-routing-contract"] } : {}),
+                  ...(connectionStateMode || r3
+                    ? { capabilities: ["chat-send-routing-contract"] }
+                    : {}),
                 },
             snapshot: {
               presence: settingsAccountMode
@@ -844,7 +881,7 @@ wss.on("connection", (ws) => {
           durationMs: 1,
           channels: {},
           agents: [],
-          sessions: { count: 205 },
+          sessions: { count: r3?.sessionCount ?? 205 },
         });
         break;
       case "config.get":
@@ -1171,6 +1208,9 @@ server.listen(port, "127.0.0.1", () =>
 );
 function stop() {
   clearInterval(tick);
+  void r3?.dispose().catch(() => {
+    process.exitCode = 1;
+  });
   for (const waiter of workspacePageWaiters) {
     waiter.res.destroy();
   }
