@@ -39,7 +39,8 @@ actor IOSSourceResourceLoader {
                   url: url,
                   maximumBytes: OpenClawSidebarAgentAvatarSource.maximumBytes,
                   connection: connection,
-                  route: route, avatarReceipt: receipt),
+                  route: route,
+                  avatarReceipt: receipt),
               (response as? HTTPURLResponse)?.statusCode == 200,
               response.mimeType?.lowercased().hasPrefix("image/") == true,
               !data.isEmpty

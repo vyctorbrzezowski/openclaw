@@ -172,8 +172,8 @@ struct RootTabs: View {
     }
 
     var body: some View {
-        let _ = self.r3Launch?.firstRootBody()
-        self.rootPresentation(
+        self.r3Launch?.firstRootBody()
+        return self.rootPresentation(
             self.rootLifecycle(
                 self.rootOverlays(self.sidebarSplitContent)))
             .overlay(alignment: .topLeading) {
@@ -954,7 +954,8 @@ extension RootTabs {
     }
 
     private func showSidebar() {
-        if self.isSidebarDrawerLayout, !self.sidebarPresentation.isPresented { self.sidebarPresentation.r3BeginOpening() }
+        if self.isSidebarDrawerLayout,
+           !self.sidebarPresentation.isPresented { self.sidebarPresentation.r3BeginOpening() }
         if !self.isSidebarDrawerLayout { self.splitSidebarVisibility = true }
         self.setSidebarPresented(true)
     }

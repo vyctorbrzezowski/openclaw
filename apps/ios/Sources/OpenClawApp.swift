@@ -212,7 +212,8 @@ final class OpenClawAppDelegate: NSObject, UIApplicationDelegate, @preconcurrenc
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void)
     {
-        if R3Perf.enabled { R3Perf.event("wake.push.protectedData", value: application.isProtectedDataAvailable ? 1 : 0) }
+        if R3Perf
+            .enabled { R3Perf.event("wake.push.protectedData", value: application.isProtectedDataAvailable ? 1 : 0) }
         Task { @MainActor in
             if let push = ApprovalNotificationBridge.parseResolvedPush(userInfo: userInfo) {
                 if let appModel = self.resolvedAppModel() {
@@ -285,7 +286,9 @@ final class OpenClawAppDelegate: NSObject, UIApplicationDelegate, @preconcurrenc
     }
 
     private func handleBackgroundWakeRefresh(task: BGAppRefreshTask) {
-        if R3Perf.enabled { R3Perf.event("wake.refresh.protectedData", value: UIApplication.shared.isProtectedDataAvailable ? 1 : 0) }
+        if R3Perf.enabled { R3Perf.event(
+            "wake.refresh.protectedData",
+            value: UIApplication.shared.isProtectedDataAvailable ? 1 : 0) }
         self.scheduleBackgroundWakeRefresh(afterSeconds: 15 * 60, reason: "reschedule")
         self.backgroundWakeAttempt?.expire()
 
@@ -687,8 +690,8 @@ struct OpenClawApp: App {
     }
 
     var body: some Scene {
-        let _ = self.perf.firstBody()
-        WindowGroup {
+        self.perf.firstBody()
+        return WindowGroup {
             RootTabs(r3Launch: self.perf)
                 .onAppear { self.perf.rootAppeared() }
                 .onReceive(NotificationCenter.default.publisher(for: UIScene.willEnterForegroundNotification)) { _ in

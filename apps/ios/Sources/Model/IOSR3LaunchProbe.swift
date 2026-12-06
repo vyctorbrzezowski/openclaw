@@ -94,7 +94,8 @@ final class IOSR3LaunchProbe {
             do {
                 let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
                 let attribute = attributes[.protectionKey]
-                let protection = (attribute as? FileProtectionType) ?? (attribute as? String).map { FileProtectionType(rawValue: $0) }
+                let protection = (attribute as? FileProtectionType) ?? (attribute as? String)
+                    .map { FileProtectionType(rawValue: $0) }
                 switch protection {
                 case .some(.complete): value = 1
                 case .some(.completeUnlessOpen): value = 2

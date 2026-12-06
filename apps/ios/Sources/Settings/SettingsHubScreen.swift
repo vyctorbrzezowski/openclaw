@@ -73,7 +73,9 @@ struct SettingsHubScreen: View {
             }
 
             Section {
-                NativePersonalSettingsRow(agentID: self.agentID, agentName: IOSR3BodyRead.evaluate { self.appModel.chatAgentName })
+                NativePersonalSettingsRow(
+                    agentID: self.agentID,
+                    agentName: IOSR3BodyRead.evaluate { self.appModel.chatAgentName })
                 self.link("Chat", icon: "bubble.left", route: .chatPreferences)
                 self.link("Coding", icon: "chevron.left.forwardslash.chevron.right", route: .coding)
                 self.link("Sidebar", icon: "sidebar.left", route: .sidebarPages)
@@ -188,7 +190,9 @@ struct SettingsHubScreen: View {
         // When connected, a missing viewer is not evidence that the last signed-in user is still here.
         guard !request.isConnected || request.profileID != nil else { return nil }
         let profile: SettingsAccount.Profile? = self.appModel.sidebarCredentialBinding.flatMap { binding in
-            try? self.appModel.makeChatOfflineStore(site: 9)?.settingsProfile(binding: binding, profileID: request.profileID)
+            try? self.appModel.makeChatOfflineStore(site: 9)?.settingsProfile(
+                binding: binding,
+                profileID: request.profileID)
         }
         self.appModel.settingsAccountDiskMemo = SettingsAccount(request: request, profile: profile)
         return profile

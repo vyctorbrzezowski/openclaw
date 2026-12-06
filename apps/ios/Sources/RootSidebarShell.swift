@@ -195,23 +195,25 @@ private struct RootSidebarLayerPresentation: ViewModifier {
         let shade = self.colorScheme == .dark ? 0.24 : 0.14
         return content
             // Rows are inset from the leading edge. A sliver showing only the drawer margin is not a row.
-            .environment(\.r3DrawerOpening, self.isDrawerLayout && reveal * self.sidebarWidth > RootSidebar.rowLeadingInset
-                ? self.presentation.r3OpeningID : 0)
-            .environment(
-                \.sessionActivityRingsVisible,
-                isPresented || self.presentation.isSettledPresented ||
-                    (self.isDrawerLayout && reveal > 0))
-            .overlay {
-                if self.isDrawerLayout, !self.reduceMotion {
-                    Color.black.opacity(shade * (1 - min(1, max(0, Double(reveal)))))
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                .environment(
+                    \.r3DrawerOpening,
+                    self.isDrawerLayout && reveal * self.sidebarWidth > RootSidebar.rowLeadingInset
+                        ? self.presentation.r3OpeningID : 0)
+                .environment(
+                    \.sessionActivityRingsVisible,
+                    isPresented || self.presentation.isSettledPresented ||
+                        (self.isDrawerLayout && reveal > 0))
+                .overlay {
+                    if self.isDrawerLayout, !self.reduceMotion {
+                        Color.black.opacity(shade * (1 - min(1, max(0, Double(reveal)))))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 }
-            }
-            .opacity(!isPresented && (!self.isDrawerLayout || self.reduceMotion) ? 0 : 1)
-            .accessibilityHidden(!isPresented)
-            .allowsHitTesting(isPresented)
-            .animation(self.animation, value: isPresented)
+                .opacity(!isPresented && (!self.isDrawerLayout || self.reduceMotion) ? 0 : 1)
+                .accessibilityHidden(!isPresented)
+                .allowsHitTesting(isPresented)
+                .animation(self.animation, value: isPresented)
     }
 }
 

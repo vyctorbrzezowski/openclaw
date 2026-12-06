@@ -4,6 +4,13 @@ import OpenClawKit
 import OpenClawProtocol
 import UIKit
 
+private enum R3AvatarMark {
+    static let inlineIdentity: StaticString = "11.bytes.inlineIdentity"
+    static let inlineRoster: StaticString = "11.bytes.inlineRoster"
+    static let invalidImage: StaticString = "11.invalidImage"
+    static let noBytes: StaticString = "11.noBytes"
+}
+
 struct IOSAgentAvatarRequest: Hashable {
     struct Entry: Hashable {
         let agentID: String
@@ -136,6 +143,59 @@ extension NodeAppModel {
         identity.namesource == "default" ? nil : identity.name?.trimmedNonEmpty
     }
 
+    private nonisolated static func loadAvatarEntry(
+        _ entry: IOSAgentAvatarRequest.Entry,
+        cached: IOSResolvedAgentIdentity?,
+        route: GatewayNodeSessionRoute?,
+        gateway: GatewayNodeSession,
+        loader: IOSSourceResourceLoader) async -> (String, IOSResolvedAgentIdentity?, Data?, UInt64)
+    {
+        // Chat names the agent by its resolved identity, and the roster may omit
+        // workspace identity images; resolve it as desktop and web do, once per entry.
+        var resolved = cached
+        var receipt: UInt64 = 0
+        if resolved == nil, let route,
+           let data = try? await gateway.request(
+               OpenClawChatGatewayRequests.agentIdentity(agentID: entry.agentID), ifCurrentRoute: route)
+        {
+            // Start at delivery to the app, not after decoding a potentially large inline portrait.
+            receipt = R3Perf.begin("11.identityToPublication")
+            if let identity = try? JSONDecoder().decode(AgentIdentityResult.self, from: data),
+               identity.agentid == entry.agentID
+            {
+                resolved = IOSResolvedAgentIdentity(
+                    entry: entry,
+                    name: NodeAppModel.identityChatName(identity),
+                    avatarSource: OpenClawChatAgentChoice(id: entry.agentID, avatar: identity.avatar)
+                        .avatar)
+            } else if receipt != 0 {
+                R3Perf.event("11.invalidIdentity", receipt)
+                R3Perf.end("11.identityToPublication", receipt)
+                receipt = 0
+            }
+        } else if cached != nil {
+            R3Perf.count("avatar.identity.cached")
+        }
+        let fresh = cached == nil ? resolved : nil
+        guard let source = entry.source ?? resolved?.avatarSource, !Task.isCancelled else {
+            return (entry.agentID, fresh, nil, receipt)
+        }
+        if let data = OpenClawSidebarAgentAvatarSource.inlineData(source) {
+            // The wire bytes were already in the identity response (or the earlier roster).
+            // This mark is decoded image bytes available, not another network arrival.
+            if receipt != 0 {
+                R3Perf.event(
+                    entry.source == nil ? R3AvatarMark.inlineIdentity : R3AvatarMark.inlineRoster,
+                    receipt,
+                    value: data.count)
+            }
+            return (entry.agentID, fresh, data, receipt)
+        }
+        guard let route else { return (entry.agentID, fresh, nil, receipt) }
+        let data = await loader.loadAgentAvatar(source, ifCurrentRoute: route, receipt: receipt)
+        return (entry.agentID, fresh, data, receipt)
+    }
+
     func refreshAgentAvatars(_ request: IOSAgentAvatarRequest) async {
         guard request == self.agentAvatarRequest, !Task.isCancelled else { return }
         self.agentAvatarImages = [:]
@@ -168,47 +228,7 @@ extension NodeAppModel {
             for entry in request.entries {
                 let cached = known[entry.agentID].flatMap { $0.entry == entry ? $0 : nil }
                 group.addTask {
-                    // Chat names the agent by its resolved identity, and the roster may omit
-                    // workspace identity images; resolve it as desktop and web do, once per entry.
-                    var resolved = cached
-                    var receipt: UInt64 = 0
-                    if resolved == nil, let route,
-                       let data = try? await gateway.request(
-                           OpenClawChatGatewayRequests.agentIdentity(agentID: entry.agentID), ifCurrentRoute: route)
-                    {
-                        // Start at delivery to the app, not after decoding a potentially large inline portrait.
-                        receipt = R3Perf.begin("11.identityToPublication")
-                        if let identity = try? JSONDecoder().decode(AgentIdentityResult.self, from: data),
-                           identity.agentid == entry.agentID
-                        {
-                            resolved = IOSResolvedAgentIdentity(
-                                entry: entry,
-                                name: NodeAppModel.identityChatName(identity),
-                                avatarSource: OpenClawChatAgentChoice(id: entry.agentID, avatar: identity.avatar).avatar)
-                        } else if receipt != 0 {
-                            R3Perf.event("11.invalidIdentity", receipt)
-                            R3Perf.end("11.identityToPublication", receipt)
-                            receipt = 0
-                        }
-                    } else if cached != nil {
-                        R3Perf.count("avatar.identity.cached")
-                    }
-                    let fresh = cached == nil ? resolved : nil
-                    guard let source = entry.source ?? resolved?.avatarSource, !Task.isCancelled else {
-                        return (entry.agentID, fresh, nil, receipt)
-                    }
-                    if let data = OpenClawSidebarAgentAvatarSource.inlineData(source) {
-                        // The wire bytes were already in the identity response (or the earlier roster).
-                        // This mark is decoded image bytes available, not another network arrival.
-                        if receipt != 0 {
-                            R3Perf.event(entry.source == nil ? "11.bytes.inlineIdentity" : "11.bytes.inlineRoster",
-                                         receipt, value: data.count)
-                        }
-                        return (entry.agentID, fresh, data, receipt)
-                    }
-                    guard let route else { return (entry.agentID, fresh, nil, receipt) }
-                    let data = await loader.loadAgentAvatar(source, ifCurrentRoute: route, receipt: receipt)
-                    return (entry.agentID, fresh, data, receipt)
+                    await Self.loadAvatarEntry(entry, cached: cached, route: route, gateway: gateway, loader: loader)
                 }
             }
             var discarding = false
@@ -239,7 +259,7 @@ extension NodeAppModel {
                     if image != nil {
                         R3Perf.event("11.published", receipt)
                     } else {
-                        R3Perf.event(data == nil ? "11.noBytes" : "11.invalidImage", receipt)
+                        R3Perf.event(data == nil ? R3AvatarMark.noBytes : R3AvatarMark.invalidImage, receipt)
                     }
                     R3Perf.end("11.identityToPublication", receipt)
                 }
@@ -257,7 +277,8 @@ extension NodeAppModel {
                 // A portrait that failed to load this time keeps its last known image.
                 let source = entry.source ?? self.agentIdentities[entry.agentID]?.avatarSource
                 let avatar: Data?
-                if let live = self.agentAvatarImages[entry.agentID], let encoded = AgentIdentityPresentation.pngData(live)
+                if let live = self.agentAvatarImages[entry.agentID],
+                   let encoded = AgentIdentityPresentation.pngData(live)
                 {
                     avatar = encoded
                     images[entry.agentID] = live

@@ -168,12 +168,12 @@ struct PerfCountersTests {
                 defer { model.detachTransport() }
                 model.pendingRuns.insert("fixture-run")
                 let priorTimeline = (model.timelineRevision, sink.total("timeline.publish"))
-                func words(_ text: String, seq: Int) {
+                @MainActor func words(_ text: String, seq: Int) {
                     model.handleTransportEvent(.agent(.init(runId: "fixture-run", seq: seq, stream: "assistant", ts: seq,
                                                            data: ["text": .init(text)])))
                 }
                 let preparation = ChatStreamingAssistantTextBody.MarkdownPreparation()
-                func render() throws {
+                @MainActor func render() throws {
                     let source = try #require(model.displayedStreamingAssistantText)
                     let text = ChatStreamingAssistantText(sourceText: source, includesThinking: false,
                                                           batchID: model.r3DisplayedBatchID)

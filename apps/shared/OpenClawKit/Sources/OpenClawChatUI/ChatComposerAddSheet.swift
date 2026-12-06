@@ -105,7 +105,7 @@ struct ChatComposerAddSheet: View {
     }
 
     var body: some View {
-        let _ = R3Perf.count("add.catalogFacts.body")
+        R3Perf.count("add.catalogFacts.body")
         let live = ChatComposerCapabilityFacts(self.viewModel)
         let busy = live.busy
         let caps = ChatComposerCapabilityDisplay(
@@ -126,7 +126,7 @@ struct ChatComposerAddSheet: View {
                 rows?.settings == false && live.catalog.loadFailureMessage == nil))
         let showsSkills = rows?.skills == true
         let showsConnectors = rows?.connectors == true
-        NavigationStack(path: self.$path) {
+        return NavigationStack(path: self.$path) {
             List {
                 self.photoSection
                 Section {
@@ -747,9 +747,9 @@ private struct ChatComposerSkillsPage: View {
         let blocked = !self.viewModel.composerAttachments.isEmpty ||
             !self.viewModel.composerPreparingAttachments.isEmpty
         let query = self.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let _ = R3Perf.count("add.destinationProjection.body")
+        R3Perf.count("add.destinationProjection.body")
         let skills = catalog.skills.filter { $0.isUsable && $0.matches(query) }
-        List {
+        return List {
             Section {
                 if !catalog.skillsAvailable, self.viewModel.composerCapabilitiesLoading {
                     ProgressView().frame(maxWidth: .infinity)
@@ -896,9 +896,9 @@ private struct ChatComposerSkillSwitchesPage: View {
     var body: some View {
         let catalog = self.caps.facts.catalog
         let query = self.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let _ = R3Perf.count("add.destinationProjection.body")
+        R3Perf.count("add.destinationProjection.body")
         let skills = catalog.skills.filter { $0.isUsable && $0.matches(query) }
-        List {
+        return List {
             Section {
                 if !catalog.skillsAvailable, self.viewModel.composerCapabilitiesLoading {
                     ProgressView().frame(maxWidth: .infinity)
@@ -970,9 +970,9 @@ private struct ChatComposerConnectorsPage: View {
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(catalog.connectors) { connector in
-                        let _ = R3Perf.count("add.destinationProjection.body")
+                        R3Perf.count("add.destinationProjection.body")
                         let isOn = self.caps.isOn(ChatComposerCapabilityFacts.connector(connector.name))
-                        NavigationLink(value: ChatComposerAddSheet.Route.connector(connector.name)) {
+                        return NavigationLink(value: ChatComposerAddSheet.Route.connector(connector.name)) {
                             LabeledContent {
                                 Text(verbatim: connector.listLabel(allowed: isOn))
                                     .font(OpenClawChatTypography.settingsBody)
@@ -1004,10 +1004,10 @@ private struct ChatComposerConnectorPage: View {
 
     var body: some View {
         let catalog = self.caps.facts.catalog
-        let _ = R3Perf.count("add.destinationProjection.body")
+        R3Perf.count("add.destinationProjection.body")
         let connector = catalog.connectors.first { $0.name == self.name }
         let canChange = catalog.toolOverrideMutationAvailable && !self.viewModel.composerCapabilityMutationDisabled
-        List {
+        return List {
             if let connector {
                 let isOn = self.caps.isOn(ChatComposerCapabilityFacts.connector(connector.name))
                 Section {

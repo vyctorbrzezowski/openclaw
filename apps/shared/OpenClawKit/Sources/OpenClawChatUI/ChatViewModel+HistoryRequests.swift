@@ -208,7 +208,7 @@ extension OpenClawChatViewModel {
         while true {
             guard !Task.isCancelled, !self.isTransportDetached,
                   self.canApplyHistory(request) else { return nil }
-            if hasRead { R3Perf.count("history.retry.cursor") }
+            R3Perf.count("history.retry.cursor", when: hasRead)
             hasRead = true
             request.deltaCursor = self.historyDeltaCursor
             var malformedCursorPayload = false

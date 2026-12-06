@@ -166,7 +166,8 @@ extension NodeAppModel {
         owner: IOSSidebarOwner) async
     {
         guard self.sidebarOwner == owner, self.sidebarProfileID == owner.profileID,
-              let binding = self.sidebarCredentialBinding, let store = self.makeChatOfflineStore(site: 6) else { return }
+              let binding = self.sidebarCredentialBinding,
+              let store = self.makeChatOfflineStore(site: 6) else { return }
         let roster = OpenClawChatSQLiteTranscriptCache.SidebarRoster(
             profileID: owner.profileID, credentialBinding: binding, pinKeys: pins.orderedKeys)
         if let rows {

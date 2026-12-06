@@ -446,7 +446,8 @@ struct ChatProTab: View {
     private func headerIdentityBadge(size: CGFloat = ChatProTab.headerAvatarSize) -> some View {
         let image = self.agentAvatarImage
         let showsInitials = self.viewModel != nil &&
-            (self.isAttachmentOwnerPinned || IOSR3BodyRead.evaluate { self.appModel.knowsAgentAvatar(for: self.currentAgentID) })
+            (self.isAttachmentOwnerPinned || IOSR3BodyRead
+                .evaluate { self.appModel.knowsAgentAvatar(for: self.currentAgentID) })
         return ChatVoiceAvatar(talkMode: self.appModel.talkMode, avatarSize: size) {
             Group {
                 if let image {
@@ -868,7 +869,10 @@ struct ChatProTab: View {
     private var agentAvatarImage: UIImage? {
         self.isAttachmentOwnerPinned
             ? self.appModel.chatPresentation.presentationAgentAvatar
-            : IOSR3BodyRead.evaluate { self.appModel.agentAvatarImage(for: self.currentActiveAgent?.id ?? self.appModel.chatAgentId) }
+            : IOSR3BodyRead
+            .evaluate {
+                self.appModel.agentAvatarImage(for: self.currentActiveAgent?.id ?? self.appModel.chatAgentId)
+            }
     }
 }
 

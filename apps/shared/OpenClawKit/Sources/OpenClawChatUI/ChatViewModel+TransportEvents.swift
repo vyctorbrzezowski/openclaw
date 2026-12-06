@@ -33,6 +33,10 @@ extension OpenClawChatViewModel {
                 R3Perf.end("05.eventToFrame", batchID)
             }
         }
+        return self.routeTransportEvent(evt, batchID: batchID)
+    }
+
+    private func routeTransportEvent(_ evt: OpenClawChatTransportEvent, batchID: UInt64) -> Task<Void, Never>? {
         self.handleSidebarEvent(evt)
         if case .sessionObserver = evt, self.sidebarData != nil { return nil }
         if self.usesWebConversation {

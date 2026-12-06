@@ -25,8 +25,14 @@ public enum R3Perf {
 
         private let state = Mutex(State())
         public init() {}
-        public var entries: [Entry] { self.state.withLock { $0.entries } }
-        public var dropped: Int { self.state.withLock { $0.dropped } }
+        public var entries: [Entry] {
+            self.state.withLock { $0.entries }
+        }
+
+        public var dropped: Int {
+            self.state.withLock { $0.dropped }
+        }
+
         public func total(_ name: String) -> Int {
             self.state.withLock { state in
                 state.entries.lazy.filter { $0.kind == "count" && $0.name == name }.reduce(0) { $0 + $1.value }
@@ -35,25 +41,39 @@ public enum R3Perf {
 
         fileprivate func record(_ kind: String, _ name: StaticString, _ id: UInt64, _ value: Int, at: Double) {
             self.state.withLock { state in
-                guard state.entries.count < 32768 else { state.dropped += 1; return }
-                state.entries.append(Entry(kind: kind, name: name.description, id: id, value: value,
-                                           uptimeUs: Int64((at * 1_000_000).rounded())))
+                guard state.entries.count < 32768 else { state.dropped += 1
+                    return
+                }
+                state.entries.append(Entry(
+                    kind: kind,
+                    name: name.description,
+                    id: id,
+                    value: value,
+                    uptimeUs: Int64((at * 1_000_000).rounded())))
             }
         }
 
         fileprivate func export(to url: URL) throws {
-            struct Receipt: Encodable { let entries: [Entry]; let dropped: Int }
+            struct Receipt: Encodable { let entries: [Entry]
+                let dropped: Int
+            }
             let snapshot = self.state.withLock { Receipt(entries: $0.entries, dropped: $0.dropped) }
             try JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
         }
     }
 
     @TaskLocal public static var capture: Capture?
-    private static let smoke: Capture? = ProcessInfo.processInfo.arguments.contains("--openclaw-r3-smoke") ? Capture() : nil
+    private static let smoke: Capture? = ProcessInfo.processInfo.arguments
+        .contains("--openclaw-r3-smoke") ? Capture() : nil
     private static let launchEnabled = ProcessInfo.processInfo.arguments.contains("--openclaw-r3-perf")
     private static let signposter = OSSignposter(subsystem: "ai.openclawfoundation.app", category: "R3Performance")
-    public static var enabled: Bool { self.launchEnabled || self.smoke != nil || self.capture != nil }
-    private static var recorder: Capture? { self.capture ?? self.smoke }
+    public static var enabled: Bool {
+        self.launchEnabled || self.smoke != nil || self.capture != nil
+    }
+
+    private static var recorder: Capture? {
+        self.capture ?? self.smoke
+    }
 
     private static var now: Double {
         #if os(watchOS)
@@ -63,8 +83,8 @@ public enum R3Perf {
         #endif
     }
 
-    public static func count(_ name: StaticString, by amount: Int = 1) {
-        guard self.enabled else { return }
+    public static func count(_ name: StaticString, by amount: Int = 1, when included: Bool = true) {
+        guard included, self.enabled else { return }
         self.recorder?.record("count", name, 0, amount, at: self.now)
         self.signposter.emitEvent(name, "count=\(amount, privacy: .public)")
     }
@@ -91,8 +111,8 @@ public enum R3Perf {
         self.signposter.endInterval(name, .beginState(id: OSSignpostID(id)))
     }
 
-    // Endpoint controls only, not per row or Markdown block. The display callback carries the
-    // originating recorder because UIKit invokes it outside the initiating task.
+    /// Endpoint controls only, not per row or Markdown block. The display callback carries the
+    /// originating recorder because UIKit invokes it outside the initiating task.
     private static func recordDeviceThermal(for name: StaticString, edge: StaticString, id: UInt64, capture: Capture?) {
         #if os(iOS) && !targetEnvironment(simulator)
         switch name.description {
@@ -126,9 +146,11 @@ public enum R3Perf {
     /// Export only on a smoke launch, at a scenario boundary outside the measured interactions.
     @discardableResult public static func exportSmokeReceipt() -> Bool {
         guard let smoke = self.smoke,
-              let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return false }
-        do { try smoke.export(to: root.appendingPathComponent("r3-smoke.json")); return true }
-        catch { return false }
+              let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        else { return false }
+        do { try smoke.export(to: root.appendingPathComponent("r3-smoke.json"))
+            return true
+        } catch { return false }
     }
 
     #if os(iOS)
@@ -151,8 +173,10 @@ public enum R3Perf {
             let periodUs = Int((period * 1_000_000).rounded())
             self.capture?.record("frame", self.name, self.id, periodUs, at: target)
             R3Perf.recordDeviceThermal(for: self.name, edge: "sample.thermalEnd", id: self.id, capture: self.capture)
-            R3Perf.signposter.endInterval(self.name, .beginState(id: OSSignpostID(self.id)),
-                                          "targetUs=\(targetUs, privacy: .public) periodUs=\(periodUs, privacy: .public)")
+            R3Perf.signposter.endInterval(
+                self.name,
+                .beginState(id: OSSignpostID(self.id)),
+                "targetUs=\(targetUs, privacy: .public) periodUs=\(periodUs, privacy: .public)")
         }
     }
     #endif
