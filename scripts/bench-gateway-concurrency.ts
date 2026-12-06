@@ -466,7 +466,7 @@ function parseOptions(argv: string[] = process.argv.slice(2)): CliOptions {
     entry: resolveEntry(flags.get("--entry")?.[0], DEFAULT_ENTRY),
     historyBurst: boundedInt("--history-burst", 5, 32),
     historyClients: boundedInt("--history-clients", 0, MAX_CONCURRENCY, true),
-    historyMessages: boundedInt("--history-messages", 0, 500, true),
+    historyMessages: boundedInt("--history-messages", 0, 2_000, true),
     historyMessageChars: boundedInt("--history-message-chars", 1_024, 65_536),
     json: flags.has("--json"),
     maxControlMs: flags.get("--max-control-ms")?.[0]
@@ -657,7 +657,7 @@ Options:
   --agent-warmup-turns <n> Verified turns per active session in the same Gateway before load (default: 0, max: ${MAX_WARMUP})
   --turns-per-session <n> Serial turns per session (default: 1, max: ${MAX_TURNS_PER_SESSION})
   --control-plane   Also probe cron.list and cron.status during load
-  --history-messages <n> Inject up to 500 synthetic messages per seeded session
+  --history-messages <n> Inject up to 2000 synthetic messages per seeded session (total limits still apply)
   --history-message-chars <n> Synthetic message size (default: 1024, max: 65536)
   --cpu-prof-dir <p> Write Gateway V8 CPU profiles to this directory
   --load-cpu-prof-dir <p> Capture load-phase main/Worker CPU over private IPC, including on Windows
